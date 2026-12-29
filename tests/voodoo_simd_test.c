@@ -509,6 +509,144 @@ benchmark_overlay_bilinear(void)
     free(line0); free(line1);
 }
 
+
+static uint64_t
+test_random64(uint64_t *state)
+{
+    uint64_t x = *state;
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    *state = x;
+    return x * UINT64_C(2685821657736338717);
+}
+
+static int
+check_iter_stw(void)
+{
+    uint64_t state[8];
+    uint64_t expected[8];
+    uint64_t step[8];
+    uint64_t random_state = UINT64_C(0x6a09e667f3bcc909);
+
+    for (int trial = 0; trial < 100000; trial++) {
+        for (int lane = 0; lane < 8; lane++) {
+            state[lane] = test_random64(&random_state);
+            step[lane] = test_random64(&random_state);
+            expected[lane] = state[lane] + step[lane];
+        }
+
+        compaq_voodoo3_iter_stw(state, step);
+        for (int lane = 0; lane < 8; lane++) {
+            if (state[lane] != expected[lane]) {
+                fprintf(stderr,
+                        "3D JIT iterator mismatch trial=%d lane=%d actual=%016llx expected=%016llx\\n",
+                        trial, lane, (unsigned long long)state[lane],
+                        (unsigned long long)expected[lane]);
+                return 1;
+            }
+        }
+    }
+
+    /* Counter qword: low dword increments pixel_count, high dword remains zero. */
+    {
+        uint64_t packed_state[8] = {0};
+        uint64_t packed_step[8] = {0};
+        packed_state[7] = UINT64_C(0x00000000fffffffe);
+        packed_step[7] = UINT64_C(0x0000000000000001);
+        compaq_voodoo3_iter_stw(packed_state, packed_step);
+        if (packed_state[7] != UINT64_C(0x00000000ffffffff)) {
+            fprintf(stderr, "3D JIT packed pixel counter mismatch: %016llx\\n",
+                    (unsigned long long)packed_state[7]);
+            return 1;
+        }
+        compaq_voodoo3_iter_stw(packed_state, packed_step);
+        if (packed_state[7] != UINT64_C(0x0000000100000000)) {
+            fprintf(stderr, "3D JIT packed counter carry mismatch: %016llx\\n",
+                    (unsigned long long)packed_state[7]);
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
+static void
+benchmark_iter_stw(void)
+{
+    enum { iterations = 500000 };
+    _Alignas(32) uint64_t state_sse[8] = {
+        0x100000001ull, 0x200000002ull, 0x300000003ull, 0x400000004ull,
+        0x500000005ull, 0x600000006ull, 0x700000007ull, 1ull
+    };
+    _Alignas(32) uint64_t state_avx[8];
+    _Alignas(32) uint64_t step[8] = {
+        0x10001ull, 0x20002ull, 0x30003ull, 0x40004ull,
+        0x50005ull, 0x60006ull, 0x70007ull, 1ull
+    };
+    volatile uint64_t checksum = 0;
+    clock_t begin, end;
+    double sse_ms, avx_ms;
+
+    memcpy(state_avx, state_sse, sizeof(state_sse));
+
+    /* Model the existing JIT: four SSE2 pairs, each written back per pixel. */
+    const __m128i step0 = _mm_loadu_si128((const __m128i *)(const void *)&step[0]);
+    const __m128i step1 = _mm_loadu_si128((const __m128i *)(const void *)&step[2]);
+    const __m128i step2 = _mm_loadu_si128((const __m128i *)(const void *)&step[4]);
+    const __m128i step3 = _mm_loadu_si128((const __m128i *)(const void *)&step[6]);
+    __m128i s0 = _mm_loadu_si128((const __m128i *)(const void *)&state_sse[0]);
+    __m128i s1 = _mm_loadu_si128((const __m128i *)(const void *)&state_sse[2]);
+    __m128i s2 = _mm_loadu_si128((const __m128i *)(const void *)&state_sse[4]);
+    __m128i s3 = _mm_loadu_si128((const __m128i *)(const void *)&state_sse[6]);
+
+    begin = clock();
+    for (int it = 0; it < iterations; it++) {
+        s0 = _mm_add_epi64(s0, step0);
+        s1 = _mm_add_epi64(s1, step1);
+        s2 = _mm_add_epi64(s2, step2);
+        s3 = _mm_add_epi64(s3, step3);
+        _mm_storeu_si128((__m128i *)(void *)&state_sse[0], s0);
+        _mm_storeu_si128((__m128i *)(void *)&state_sse[2], s1);
+        _mm_storeu_si128((__m128i *)(void *)&state_sse[4], s2);
+        _mm_storeu_si128((__m128i *)(void *)&state_sse[6], s3);
+    }
+    end = clock();
+    sse_ms = 1000.0 * (double)(end - begin) / CLOCKS_PER_SEC;
+    checksum += state_sse[0] + state_sse[7];
+
+    if (!compaq_voodoo3_avx2_available()) {
+        printf("3D JIT iterator benchmark: AVX2 unavailable; SSE2 reference %.2f ms\\n", sse_ms);
+        return;
+    }
+
+    __m256i a0 = _mm256_loadu_si256((const __m256i *)(const void *)&state_avx[0]);
+    __m256i a1 = _mm256_loadu_si256((const __m256i *)(const void *)&state_avx[4]);
+    const __m256i avx_step0 = _mm256_loadu_si256((const __m256i *)(const void *)&step[0]);
+    const __m256i avx_step1 = _mm256_loadu_si256((const __m256i *)(const void *)&step[4]);
+
+    begin = clock();
+    for (int it = 0; it < iterations; it++) {
+        a0 = _mm256_add_epi64(a0, avx_step0);
+        a1 = _mm256_add_epi64(a1, avx_step1);
+        _mm256_storeu_si256((__m256i *)(void *)&state_avx[0], a0);
+        _mm256_storeu_si256((__m256i *)(void *)&state_avx[4], a1);
+    }
+    end = clock();
+    avx_ms = 1000.0 * (double)(end - begin) / CLOCKS_PER_SEC;
+    checksum += state_avx[0] + state_avx[7];
+
+    if (memcmp(state_sse, state_avx, sizeof(state_sse)) != 0) {
+        fprintf(stderr, "3D JIT SSE2/AVX2 iterator benchmark states diverged\\n");
+        return;
+    }
+
+    printf("3D JIT iterator update (%d pixels): SSE2 %.2f ms, AVX2 %.2f ms, checksum %016llx\\n",
+           iterations, sse_ms, avx_ms, (unsigned long long)checksum);
+    if (avx_ms > 0.0)
+        printf("3D JIT iterator speed ratio (SSE2 / AVX2): %.3fx\\n", sse_ms / avx_ms);
+}
+
 static void
 benchmark(void)
 {
@@ -563,7 +701,7 @@ main(void)
 {
     printf("Compaq Voodoo3 AVX2 kernels: %s\n",
            compaq_voodoo3_avx2_available() ? "AVX2 available" : "AVX2 unavailable; scalar fallback");
-    if (check_fallback_dispatch() || check_lookup() || check_expand() || check_overlay_bilinear() || check_overlay_scale_h()) {
+    if (check_fallback_dispatch() || check_lookup() || check_expand() || check_overlay_bilinear() || check_overlay_scale_h() || check_iter_stw()) {
         fprintf(stderr, "SIMD parity tests FAILED\n");
         return 1;
     }
@@ -572,6 +710,7 @@ main(void)
         benchmark();
         benchmark_overlay_bilinear();
         benchmark_overlay_scale_h();
+        benchmark_iter_stw();
     }
     return 0;
 }
