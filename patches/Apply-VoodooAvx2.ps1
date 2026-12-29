@@ -26,7 +26,8 @@ $source = Convert-ToLf ([System.IO.File]::ReadAllText($sourcePath))
 $includeLine = '#include "voodoo_simd_avx2.h"'
 if ($source.Contains($includeLine)) {
     if (-not $source.Contains('compaq_voodoo3_rgb565_expand(dst, src, count, alpha)') -or
-        -not $source.Contains('compaq_voodoo3_rgb565_lookup(p, vram_p, 64, video_16to32)')) {
+        -not $source.Contains('compaq_voodoo3_rgb565_lookup(p, vram_p, 64, video_16to32)') -or
+        -not $source.Contains('compaq_voodoo3_overlay_bilinear(dst, line0, line1, count, dudx, y_coeff)')) {
         throw 'A partial AVX2 patch was detected; refusing to accept the source as already patched.'
     }
     Write-Host 'Compaq AVX2 scanout patch is already applied and both call sites are present.'
@@ -83,6 +84,49 @@ $newLookup = @'
             }
 '@
 $source = Replace-Unique $source $oldLookup $newLookup 'tiled RGB565 palette lookup'
+
+$oldOverlay = @'
+    uint16_t coeffs[4][64];
+
+    for (int x = 0; x < count; x += 64) {
+'@
+$newOverlay = @'
+    uint16_t coeffs[4][64];
+
+    const int vector_end = compaq_voodoo3_overlay_bilinear(dst, line0, line1, count, dudx, y_coeff);
+    if (vector_end > 0) {
+        for (int x = vector_end; x < count; x++) {
+            const uint32_t pos = (uint32_t)x * dudx;
+            const uint32_t index = pos >> 20;
+            const uint32_t x_coeff = (pos & 0xfffff) >> 4;
+            uint32_t top[2];
+            uint32_t bottom[2];
+            uint16_t coeff[4];
+            uint32_t pixel = 0;
+
+            memcpy(top, &line0[index], sizeof(top));
+            memcpy(bottom, &line1[index], sizeof(bottom));
+            coeff[0] = ((0x10000 - x_coeff) * (0x10000 - y_coeff)) >> 16;
+            coeff[1] = (x_coeff * (0x10000 - y_coeff)) >> 16;
+            coeff[2] = ((0x10000 - x_coeff) * y_coeff) >> 16;
+            coeff[3] = (x_coeff * y_coeff) >> 16;
+
+            for (int shift = 0; shift < 24; shift += 8) {
+                const uint32_t sum =
+                    ((top[0] >> shift) & 0xff) * coeff[0] +
+                    ((top[1] >> shift) & 0xff) * coeff[1] +
+                    ((bottom[0] >> shift) & 0xff) * coeff[2] +
+                    ((bottom[1] >> shift) & 0xff) * coeff[3];
+                pixel |= (sum >> 16) << shift;
+            }
+            dst[x] = (y_coeff == 0 && x_coeff == 0) ? (top[0] & 0xffffff) : pixel;
+        }
+        return;
+    }
+
+    for (int x = 0; x < count; x += 64) {
+'@
+$source = Replace-Unique $source $oldOverlay $newOverlay 'bilinear overlay interpolation'
 
 Copy-Item -LiteralPath $headerSource -Destination $headerTarget -Force
 [System.IO.File]::WriteAllText($sourcePath, $source, [System.Text.UTF8Encoding]::new($false))
