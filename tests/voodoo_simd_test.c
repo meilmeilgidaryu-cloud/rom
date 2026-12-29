@@ -47,6 +47,14 @@ check_fallback_dispatch(void)
             fprintf(stderr, "non-AVX2 expand dispatch did not select scalar fallback\n");
             return 1;
         }
+        {
+            uint32_t line0[16] = {0};
+            uint32_t line1[16] = {0};
+            if (compaq_voodoo3_overlay_bilinear(destination, line0, line1, 8, 0x100000u, 0x4000u) != 0) {
+                fprintf(stderr, "non-AVX2 overlay dispatch did not select scalar fallback\n");
+                return 1;
+            }
+        }
     }
     return 0;
 }
@@ -172,6 +180,203 @@ check_expand(void)
     return failed;
 }
 
+
+#define BILINEAR_LINE_PIXELS 8192
+
+/* Scalar reference copied from the upstream overlay interpolation arithmetic. */
+static void
+overlay_reference_row(uint32_t *dst, const uint32_t *line0, const uint32_t *line1,
+                      int count, uint32_t dudx, unsigned int y_coeff)
+{
+    uint32_t src_x = 0;
+    uint32_t top[64][2];
+    uint32_t bottom[64][2];
+    uint16_t coeffs[4][64];
+
+    for (int x = 0; x < count; x += 64) {
+        int run = count - x;
+        if (run > 64)
+            run = 64;
+
+        for (int i = 0; i < run; i++) {
+            const uint32_t pos = src_x + (uint32_t)i * dudx;
+            memcpy(top[i], &line0[pos >> 20], 8);
+            memcpy(bottom[i], &line1[pos >> 20], 8);
+        }
+        for (int i = 0; i < 64; i++) {
+            const uint32_t x_coeff = ((src_x + (uint32_t)i * dudx) & 0xfffff) >> 4;
+            coeffs[0][i] = ((0x10000 - x_coeff) * (0x10000 - y_coeff)) >> 16;
+            coeffs[1][i] = (x_coeff * (0x10000 - y_coeff)) >> 16;
+            coeffs[2][i] = ((0x10000 - x_coeff) * y_coeff) >> 16;
+            coeffs[3][i] = (x_coeff * y_coeff) >> 16;
+        }
+        for (int i = 0; i < run; i++) {
+            uint32_t pixel = 0;
+            for (int shift = 0; shift < 24; shift += 8) {
+                const uint32_t sum =
+                    ((top[i][0] >> shift) & 0xff) * coeffs[0][i] +
+                    ((top[i][1] >> shift) & 0xff) * coeffs[1][i] +
+                    ((bottom[i][0] >> shift) & 0xff) * coeffs[2][i] +
+                    ((bottom[i][1] >> shift) & 0xff) * coeffs[3][i];
+                pixel |= (sum >> 16) << shift;
+            }
+            dst[x + i] = pixel;
+        }
+        if (y_coeff == 0) {
+            for (int i = 0; i < run; i++) {
+                if ((((src_x + (uint32_t)i * dudx) & 0xfffff) >> 4) == 0)
+                    dst[x + i] = top[i][0] & 0xffffff;
+            }
+        }
+        src_x += 64 * dudx;
+    }
+}
+
+static int
+check_overlay_bilinear(void)
+{
+    static const int counts[] = {1, 7, 8, 9, 15, 16, 63, 64, 65, 127, 640};
+    static const uint32_t steps[] = {
+        0u, 1u, 0x00010000u, 0x00080000u, 0x000fffffu,
+        0x00100000u, 0x00180000u, 0x002a0000u, 0x003fffffu
+    };
+    static const unsigned int y_coeffs[] = {0u, 1u, 0x1000u, 0x7fffu, 0x8000u, 0xffffu, 0x10000u};
+    uint32_t *line0 = (uint32_t *)malloc(BILINEAR_LINE_PIXELS * sizeof(uint32_t));
+    uint32_t *line1 = (uint32_t *)malloc(BILINEAR_LINE_PIXELS * sizeof(uint32_t));
+    uint32_t *actual = (uint32_t *)malloc(642 * sizeof(uint32_t));
+    uint32_t *expected = (uint32_t *)malloc(640 * sizeof(uint32_t));
+    int failed = 0;
+
+    if (!line0 || !line1 || !actual || !expected) {
+        fprintf(stderr, "allocation failed in overlay bilinear test\n");
+        free(line0); free(line1); free(actual); free(expected);
+        return 1;
+    }
+    for (uint32_t i = 0; i < BILINEAR_LINE_PIXELS; i++) {
+        line0[i] = palette_value(i * 17u + 0x1234u);
+        line1[i] = palette_value(i * 31u + 0xabcdU);
+    }
+
+    for (size_t si = 0; si < sizeof(steps) / sizeof(steps[0]) && !failed; si++) {
+        for (size_t yi = 0; yi < sizeof(y_coeffs) / sizeof(y_coeffs[0]) && !failed; yi++) {
+            for (size_t ci = 0; ci < sizeof(counts) / sizeof(counts[0]) && !failed; ci++) {
+                const int count = counts[ci];
+                const uint32_t dudx = steps[si];
+                const unsigned int y_coeff = y_coeffs[yi];
+                const int done = compaq_voodoo3_overlay_bilinear(
+                    actual + 1, line0, line1, count, dudx, y_coeff);
+                const int expected_done = compaq_voodoo3_avx2_available() ? (count & ~7) : 0;
+
+                if (done != expected_done) {
+                    fprintf(stderr, "overlay vector tail mismatch count=%d done=%d expected=%d\n",
+                            count, done, expected_done);
+                    failed = 1;
+                    break;
+                }
+
+                overlay_reference_row(expected, line0, line1, count, dudx, y_coeff);
+                for (int x = done; x < count; x++) {
+                    /* The production caller uses this same scalar tail. */
+                    const uint32_t pos = (uint32_t)x * dudx;
+                    const uint32_t index = pos >> 20;
+                    const uint32_t x_coeff = (pos & 0xfffff) >> 4;
+                    uint32_t top[2];
+                    uint32_t bottom[2];
+                    uint16_t coeff[4];
+                    uint32_t pixel = 0;
+
+                    memcpy(top, &line0[index], sizeof(top));
+                    memcpy(bottom, &line1[index], sizeof(bottom));
+                    coeff[0] = ((0x10000 - x_coeff) * (0x10000 - y_coeff)) >> 16;
+                    coeff[1] = (x_coeff * (0x10000 - y_coeff)) >> 16;
+                    coeff[2] = ((0x10000 - x_coeff) * y_coeff) >> 16;
+                    coeff[3] = (x_coeff * y_coeff) >> 16;
+                    for (int shift = 0; shift < 24; shift += 8) {
+                        const uint32_t sum =
+                            ((top[0] >> shift) & 0xff) * coeff[0] +
+                            ((top[1] >> shift) & 0xff) * coeff[1] +
+                            ((bottom[0] >> shift) & 0xff) * coeff[2] +
+                            ((bottom[1] >> shift) & 0xff) * coeff[3];
+                        pixel |= (sum >> 16) << shift;
+                    }
+                    actual[x + 1] = (y_coeff == 0 && x_coeff == 0) ? (top[0] & 0xffffff) : pixel;
+                }
+
+                actual[0] = 0xa55aa55au;
+                actual[count + 1] = 0x5aa55aa5u;
+                for (int x = 0; x < count; x++) {
+                    if (actual[x + 1] != expected[x]) {
+                        fprintf(stderr,
+                                "overlay mismatch count=%d dudx=%08x y=%08x pixel=%d actual=%08x expected=%08x\n",
+                                count, dudx, y_coeff, x, actual[x + 1], expected[x]);
+                        failed = 1;
+                        break;
+                    }
+                }
+                if (actual[0] != 0xa55aa55au || actual[count + 1] != 0x5aa55aa5u) {
+                    fprintf(stderr, "overlay AVX2 store crossed its output bounds\n");
+                    failed = 1;
+                }
+            }
+        }
+    }
+
+    free(line0); free(line1); free(actual); free(expected);
+    return failed;
+}
+
+static void
+benchmark_overlay_bilinear(void)
+{
+    enum { count = 640, iterations = 500 };
+    uint32_t *line0 = (uint32_t *)malloc(BILINEAR_LINE_PIXELS * sizeof(uint32_t));
+    uint32_t *line1 = (uint32_t *)malloc(BILINEAR_LINE_PIXELS * sizeof(uint32_t));
+    uint32_t dst[ count ];
+    volatile uint32_t checksum = 0;
+    const uint32_t dudx = 0x000a0000u;
+    const unsigned int y_coeff = 0x6500u;
+    clock_t begin, end;
+    double scalar_ms, simd_ms;
+
+    if (!line0 || !line1) {
+        fprintf(stderr, "overlay benchmark skipped: allocation failed\n");
+        free(line0); free(line1);
+        return;
+    }
+    for (uint32_t i = 0; i < BILINEAR_LINE_PIXELS; i++) {
+        line0[i] = palette_value(i * 13u + 0x1357u);
+        line1[i] = palette_value(i * 29u + 0x2468u);
+    }
+
+    begin = clock();
+    for (int it = 0; it < iterations; it++) {
+        overlay_reference_row(dst, line0, line1, count, dudx, y_coeff);
+        checksum += dst[(it * 17) % count];
+    }
+    end = clock();
+    scalar_ms = 1000.0 * (double)(end - begin) / CLOCKS_PER_SEC;
+
+    begin = clock();
+    for (int it = 0; it < iterations; it++) {
+        const int done = compaq_voodoo3_overlay_bilinear(
+            dst, line0, line1, count, dudx, y_coeff);
+        if (done < count)
+            overlay_reference_row(dst + done, line0 + ((uint32_t)done * dudx >> 20),
+                                  line1 + ((uint32_t)done * dudx >> 20),
+                                  count - done, dudx, y_coeff);
+        checksum += dst[(it * 17) % count];
+    }
+    end = clock();
+    simd_ms = 1000.0 * (double)(end - begin) / CLOCKS_PER_SEC;
+
+    printf("Overlay bilinear benchmark (%d pixels, %d iterations): scalar %.2f ms, AVX2 plus tail %.2f ms, checksum %08x\n",
+           count, iterations, scalar_ms, simd_ms, (uint32_t)checksum);
+    if (simd_ms > 0.0)
+        printf("Overlay speed ratio (scalar / AVX2): %.3fx\n", scalar_ms / simd_ms);
+
+    free(line0); free(line1);
+}
+
 static void
 benchmark(void)
 {
@@ -226,12 +431,14 @@ main(void)
 {
     printf("Compaq Voodoo3 AVX2 kernels: %s\n",
            compaq_voodoo3_avx2_available() ? "AVX2 available" : "AVX2 unavailable; scalar fallback");
-    if (check_fallback_dispatch() || check_lookup() || check_expand()) {
+    if (check_fallback_dispatch() || check_lookup() || check_expand() || check_overlay_bilinear()) {
         fprintf(stderr, "SIMD parity tests FAILED\n");
         return 1;
     }
     printf("SIMD parity tests passed (exhaustive 65,536 RGB565 values when AVX2 is available).\n");
-    if (compaq_voodoo3_avx2_available())
+    if (compaq_voodoo3_avx2_available()) {
         benchmark();
+        benchmark_overlay_bilinear();
+    }
     return 0;
 }
