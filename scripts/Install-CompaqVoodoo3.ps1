@@ -5,8 +5,7 @@ param(
     [string]$RomPath,
 
     [Parameter(Mandatory = $true)]
-    [ValidateScript({ Test-Path -LiteralPath $_ -PathType Container })]
-    [string]$Box86Directory
+    [string]$RomRoot
 )
 
 Set-StrictMode -Version Latest
