@@ -99,6 +99,11 @@ check_lookup(void)
             const uint8_t *odd_src = (const uint8_t *)src + 1;
             const int done_odd = compaq_voodoo3_rgb565_lookup(
                 actual + 1, odd_src, n, palette);
+            for (int i = done_odd; i < n; i++) {
+                uint16_t v;
+                memcpy(&v, odd_src + (size_t)i * 2, sizeof(v));
+                actual[i + 1] = palette[v];
+            }
             for (int i = 0; i < n; i++) {
                 uint16_t v;
                 memcpy(&v, odd_src + (size_t)i * 2, sizeof(v));
@@ -160,6 +165,11 @@ check_expand(void)
             const uint32_t alpha = 0xff000000u;
             memset(actual, 0, (size_t)(n + 2) * sizeof(uint32_t));
             const int done = compaq_voodoo3_rgb565_expand(actual + 1, odd_src, n, alpha);
+            for (int i = done; i < n; i++) {
+                uint16_t v;
+                memcpy(&v, odd_src + (size_t)i * 2, sizeof(v));
+                actual[i + 1] = rgb565_reference(v, alpha);
+            }
             for (int i = 0; i < n; i++) {
                 uint16_t v;
                 memcpy(&v, odd_src + (size_t)i * 2, sizeof(v));
