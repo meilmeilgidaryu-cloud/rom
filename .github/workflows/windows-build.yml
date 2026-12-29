@@ -28,7 +28,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: 86Box/86Box
-          ref: master
+          ref: 1489f06a74c58a7e3d15dde90370349bb117bd15
           path: upstream
           fetch-depth: 1
 
@@ -81,6 +81,17 @@ jobs:
             libarchive:p
             libiconv:p
 
+      - name: Apply package-owned AVX2 scanout kernels
+        shell: pwsh
+        run: .\patches\Apply-VoodooAvx2.ps1 -UpstreamRoot (Join-Path $PWD 'upstream')
+
+      - name: Verify AVX2 kernels and RGB565 parity
+        run: |
+          mkdir -p .simd-test
+          gcc -O3 -std=c11 -Wall -Wextra -Werror -I patches tests/voodoo_simd_test.c -o .simd-test/voodoo_simd_test.exe
+          ./.simd-test/voodoo_simd_test.exe
+          rm -rf .simd-test
+
       - name: Configure optimized Release build
         run: cmake -S . -B build --preset regular -D QT=ON -D USE_QT6=ON
         working-directory: upstream
@@ -103,10 +114,12 @@ jobs:
           Copy-Item config/CompaqVoodoo3-3500-performance.ini $destination
           @(
             "Upstream repository: https://github.com/86Box/86Box",
-            "Upstream ref: master",
+            "Upstream ref: 1489f06a74c58a7e3d15dde90370349bb117bd15",
             "Device: Compaq Voodoo3 3500 TV",
             "BIOS key: compaq_voodoo3_3500_agp",
             "ROM path: roms/video/voodoo/V3_3500_AGP_SD_2.15.05_Compaq.rom",
+            "SIMD: AVX2 runtime dispatch for RGB565 scanout; scalar fallback retained",
+            "3D pixel JIT: existing SSE2 path retained pending parity-tested AVX2 work",
             "Build: Windows x64 UCRT64 Qt 6 Release"
           ) | Set-Content (Join-Path $destination 'BUILD-INFO.txt')
 
