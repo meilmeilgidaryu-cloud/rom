@@ -40,6 +40,7 @@ $includeLine = '#include "voodoo_simd_avx2.h"'
 
 $scanoutPatched = $source.Contains($includeLine) -and
     $source.Contains('compaq_voodoo3_rgb565_expand(dst, src, count, alpha)') -and
+    $source.Contains('compaq_voodoo3_rgb565_lut(dst, src, count, lut, alpha)') -and
     $source.Contains('compaq_voodoo3_rgb565_lookup(p, vram_p, 64, video_16to32)') -and
     $source.Contains('compaq_voodoo3_overlay_bilinear(dst, line0, line1, count, dudx, y_coeff)') -and
     $source.Contains('compaq_voodoo3_overlay_scale_h(dst, src, count, dudx)')
@@ -100,6 +101,24 @@ $newLookup = @'
             }
 '@
 $source = Replace-Unique $source $oldLookup $newLookup 'tiled RGB565 palette lookup'
+
+$oldClut = @'
+#if defined(__x86_64__)
+        if ((count >= 16) && __builtin_cpu_supports("ssse3"))
+            x = banshee_565_to_32_ssse3(dst, src, count, lut, alpha);
+#endif
+'@
+$newClut = @'
+#if defined(__x86_64__)
+        if (count >= 8)
+            x = compaq_voodoo3_rgb565_lut(dst, src, count, lut, alpha);
+        if ((x == 0) && (count >= 16) && __builtin_cpu_supports("ssse3"))
+            x = banshee_565_to_32_ssse3(dst, src, count, lut, alpha);
+#endif
+'@
+$source = Replace-Unique $source $oldClut $newClut 'RGB565 CLUT AVX2 dispatch'
+
+
 
 $oldOverlay = @'
     uint16_t coeffs[4][64];
