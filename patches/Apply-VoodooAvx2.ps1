@@ -25,7 +25,11 @@ if (-not (Test-Path -LiteralPath $headerSource -PathType Leaf)) {
 $source = Convert-ToLf ([System.IO.File]::ReadAllText($sourcePath))
 $includeLine = '#include "voodoo_simd_avx2.h"'
 if ($source.Contains($includeLine)) {
-    Write-Host 'Compaq AVX2 scanout patch is already applied.'
+    if (-not $source.Contains('compaq_voodoo3_rgb565_expand(dst, src, count, alpha)') -or
+        -not $source.Contains('compaq_voodoo3_rgb565_lookup(p, vram_p, 64, video_16to32)')) {
+        throw 'A partial AVX2 patch was detected; refusing to accept the source as already patched.'
+    }
+    Write-Host 'Compaq AVX2 scanout patch is already applied and both call sites are present.'
     Copy-Item -LiteralPath $headerSource -Destination $headerTarget -Force
     exit 0
 }
