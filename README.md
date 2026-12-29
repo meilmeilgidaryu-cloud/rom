@@ -36,7 +36,7 @@ The supplied image was inspected as follows:
 
    ```powershell
    Set-ExecutionPolicy -Scope Process Bypass
-   .\scripts\Install-CompaqVoodoo3.ps1 -RomPath "C:\Path\V3_3500_AGP_SD_2.15.05_Compaq.rom" -86BoxDirectory "C:\86Box"
+   .\scripts\Install-CompaqVoodoo3.ps1 -RomPath "C:\Path\V3_3500_AGP_SD_2.15.05_Compaq.rom" -Box86Directory "C:\86Box"
    ```
 
    The script verifies the exact ROM hash and option-ROM header before installing it into `C:\86Box\roms\video\voodoo\`.
