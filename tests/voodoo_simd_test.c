@@ -685,7 +685,7 @@ benchmark_overlay_bilinear(void)
 
 
 #if defined(_WIN64)
-/* Minimal executable-code harness for the exact VEX.256 encodings used by the JIT patch. */
+/* Standalone VEX.256 iterator prototype harness; it is not called by the production emulator JIT. */
 static void
 jit_emit_u8(uint8_t *code, size_t *position, uint8_t value)
 {
@@ -753,7 +753,7 @@ jit_emit_ymm_add_const_r10(uint8_t *code, size_t *position, int ymm, int offset)
 typedef void (*voodoo_jit_ymm_test_fn)(uint64_t *state);
 
 static int
-check_generated_jit_ymm(void)
+check_generated_ymm_prototype(void)
 {
     _Alignas(32) uint64_t state[16];
     _Alignas(32) uint64_t round_and_unround[8] = {
@@ -777,7 +777,7 @@ check_generated_jit_ymm(void)
     code = (uint8_t *)VirtualAlloc(NULL, 4096, MEM_RESERVE | MEM_COMMIT,
                                    PAGE_EXECUTE_READWRITE);
     if (!code) {
-        fprintf(stderr, "VirtualAlloc failed for generated AVX2 JIT test (error=%lu)\n",
+        fprintf(stderr, "VirtualAlloc failed for generated AVX2 prototype test (error=%lu)\n",
                 (unsigned long)GetLastError());
         return 1;
     }
@@ -829,7 +829,7 @@ check_generated_jit_ymm(void)
     jit_emit_u8(code, &position, 0xc3);                        /*RET*/
 
     if (!FlushInstructionCache(GetCurrentProcess(), code, position)) {
-        fprintf(stderr, "FlushInstructionCache failed for generated AVX2 JIT test\n");
+        fprintf(stderr, "FlushInstructionCache failed for generated AVX2 prototype test\n");
         VirtualFree(code, 0, MEM_RELEASE);
         return 1;
     }
@@ -847,12 +847,12 @@ check_generated_jit_ymm(void)
     }
 
     VirtualFree(code, 0, MEM_RELEASE);
-    printf("Generated Win64 AVX2 JIT block passed (YMM13/14, R10 const gather, +128 disp32 save/restore).\n");
+    printf("Generated Win64 AVX2 iterator prototype passed (YMM13/14, R10 const gather, +128 disp32 save/restore).\n");
     return 0;
 }
 #else
 static int
-check_generated_jit_ymm(void)
+check_generated_ymm_prototype(void)
 {
     return 0;
 }
@@ -970,7 +970,7 @@ benchmark_iter_stw_avx2(uint64_t state[8], const uint64_t step[8], int iteration
     const clock_t begin = clock();
 
     /*
-     * Model the generated JIT sequence: reload the live iterator state for
+     * Model the generated prototype sequence: reload the live iterator state for
      * each pixel, apply two 256-bit additions, store both vectors, then clear
      * AVX upper state before the next pixel's legacy SSE2 shading instructions.
      * The volatile reads model the following shading pass consuming that state.
@@ -1010,7 +1010,7 @@ benchmark_iter_stw(void)
 
     checksum += state_sse[0] + state_sse[7];
     if (!compaq_voodoo3_avx2_available()) {
-        printf("3D JIT iterator benchmark: AVX2 unavailable; SSE2 reference %.2f ms\n", sse_ms);
+        printf("3D AVX2 iterator prototype benchmark: AVX2 unavailable; SSE2 reference %.2f ms\n", sse_ms);
         return;
     }
 
@@ -1152,7 +1152,7 @@ main(void)
 {
     printf("Compaq Voodoo3 AVX2 kernels: %s\n",
            compaq_voodoo3_avx2_available() ? "AVX2 available" : "AVX2 unavailable; scalar fallback");
-    if (check_fallback_dispatch() || check_lookup() || check_expand() || check_rgb565_lut() || check_overlay_bilinear() || check_overlay_scale_h() || check_iter_stw() || check_generated_jit_ymm()) {
+    if (check_fallback_dispatch() || check_lookup() || check_expand() || check_rgb565_lut() || check_overlay_bilinear() || check_overlay_scale_h() || check_iter_stw() || check_generated_ymm_prototype()) {
         fprintf(stderr, "SIMD parity tests FAILED\n");
         return 1;
     }
