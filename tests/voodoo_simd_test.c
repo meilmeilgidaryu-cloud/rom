@@ -572,8 +572,63 @@ check_iter_stw(void)
 }
 
 #if defined(__GNUC__) || defined(__clang__)
+__attribute__((target("sse2,no-avx")))
+#endif
+static double
+benchmark_iter_stw_sse2(uint64_t state[8], const uint64_t step[8], int iterations)
+{
+    const __m128i step0 = _mm_loadu_si128((const __m128i *)(const void *)&step[0]);
+    const __m128i step1 = _mm_loadu_si128((const __m128i *)(const void *)&step[2]);
+    const __m128i step2 = _mm_loadu_si128((const __m128i *)(const void *)&step[4]);
+    const __m128i step3 = _mm_loadu_si128((const __m128i *)(const void *)&step[6]);
+    __m128i s0 = _mm_loadu_si128((const __m128i *)(const void *)&state[0]);
+    __m128i s1 = _mm_loadu_si128((const __m128i *)(const void *)&state[2]);
+    __m128i s2 = _mm_loadu_si128((const __m128i *)(const void *)&state[4]);
+    __m128i s3 = _mm_loadu_si128((const __m128i *)(const void *)&state[6]);
+    const clock_t begin = clock();
+
+    for (int it = 0; it < iterations; it++) {
+        s0 = _mm_add_epi64(s0, step0);
+        s1 = _mm_add_epi64(s1, step1);
+        s2 = _mm_add_epi64(s2, step2);
+        s3 = _mm_add_epi64(s3, step3);
+        _mm_storeu_si128((__m128i *)(void *)&state[0], s0);
+        _mm_storeu_si128((__m128i *)(void *)&state[2], s1);
+        _mm_storeu_si128((__m128i *)(void *)&state[4], s2);
+        _mm_storeu_si128((__m128i *)(void *)&state[6], s3);
+    }
+
+    return 1000.0 * (double)(clock() - begin) / CLOCKS_PER_SEC;
+}
+
+#if defined(__GNUC__) || defined(__clang__)
 __attribute__((target("avx2")))
 #endif
+static double
+benchmark_iter_stw_avx2(uint64_t state[8], const uint64_t step[8], int iterations)
+{
+    const __m256i step0 = _mm256_loadu_si256((const __m256i *)(const void *)&step[0]);
+    const __m256i step1 = _mm256_loadu_si256((const __m256i *)(const void *)&step[4]);
+    const clock_t begin = clock();
+
+    /*
+     * Model the generated JIT sequence: reload the live iterator state for
+     * each pixel, apply two 256-bit additions, store both vectors, then clear
+     * AVX upper state before the next pixel's legacy SSE2 shading instructions.
+     */
+    for (int it = 0; it < iterations; it++) {
+        const __m256i a0 = _mm256_loadu_si256((const __m256i *)(const void *)&state[0]);
+        const __m256i a1 = _mm256_loadu_si256((const __m256i *)(const void *)&state[4]);
+        const __m256i updated0 = _mm256_add_epi64(a0, step0);
+        const __m256i updated1 = _mm256_add_epi64(a1, step1);
+        _mm256_storeu_si256((__m256i *)(void *)&state[0], updated0);
+        _mm256_storeu_si256((__m256i *)(void *)&state[4], updated1);
+        _mm256_zeroupper();
+    }
+
+    return 1000.0 * (double)(clock() - begin) / CLOCKS_PER_SEC;
+}
+
 static void
 benchmark_iter_stw(void)
 {
@@ -588,61 +643,20 @@ benchmark_iter_stw(void)
         0x50005ull, 0x60006ull, 0x70007ull, 1ull
     };
     volatile uint64_t checksum = 0;
-    clock_t begin, end;
-    double sse_ms, avx_ms;
+    const double sse_ms = benchmark_iter_stw_sse2(state_sse, step, iterations);
+    double avx_ms;
 
-    memcpy(state_avx, state_sse, sizeof(state_sse));
-
-    /* Model the existing JIT: four SSE2 pairs, each written back per pixel. */
-    const __m128i step0 = _mm_loadu_si128((const __m128i *)(const void *)&step[0]);
-    const __m128i step1 = _mm_loadu_si128((const __m128i *)(const void *)&step[2]);
-    const __m128i step2 = _mm_loadu_si128((const __m128i *)(const void *)&step[4]);
-    const __m128i step3 = _mm_loadu_si128((const __m128i *)(const void *)&step[6]);
-    __m128i s0 = _mm_loadu_si128((const __m128i *)(const void *)&state_sse[0]);
-    __m128i s1 = _mm_loadu_si128((const __m128i *)(const void *)&state_sse[2]);
-    __m128i s2 = _mm_loadu_si128((const __m128i *)(const void *)&state_sse[4]);
-    __m128i s3 = _mm_loadu_si128((const __m128i *)(const void *)&state_sse[6]);
-
-    begin = clock();
-    for (int it = 0; it < iterations; it++) {
-        s0 = _mm_add_epi64(s0, step0);
-        s1 = _mm_add_epi64(s1, step1);
-        s2 = _mm_add_epi64(s2, step2);
-        s3 = _mm_add_epi64(s3, step3);
-        _mm_storeu_si128((__m128i *)(void *)&state_sse[0], s0);
-        _mm_storeu_si128((__m128i *)(void *)&state_sse[2], s1);
-        _mm_storeu_si128((__m128i *)(void *)&state_sse[4], s2);
-        _mm_storeu_si128((__m128i *)(void *)&state_sse[6], s3);
-    }
-    end = clock();
-    sse_ms = 1000.0 * (double)(end - begin) / CLOCKS_PER_SEC;
     checksum += state_sse[0] + state_sse[7];
-
     if (!compaq_voodoo3_avx2_available()) {
         printf("3D JIT iterator benchmark: AVX2 unavailable; SSE2 reference %.2f ms\\n", sse_ms);
         return;
     }
 
-    const __m256i avx_step0 = _mm256_loadu_si256((const __m256i *)(const void *)&step[0]);
-    const __m256i avx_step1 = _mm256_loadu_si256((const __m256i *)(const void *)&step[4]);
-
-    /*
-     * Model the proposed JIT sequence accurately: load the live iterator
-     * state from memory, apply two 256-bit additions, store it, then execute
-     * VZEROUPPER before the next legacy SSE2 pixel body.
-     */
-    begin = clock();
-    for (int it = 0; it < iterations; it++) {
-        const __m256i a0 = _mm256_loadu_si256((const __m256i *)(const void *)&state_avx[0]);
-        const __m256i a1 = _mm256_loadu_si256((const __m256i *)(const void *)&state_avx[4]);
-        const __m256i updated0 = _mm256_add_epi64(a0, avx_step0);
-        const __m256i updated1 = _mm256_add_epi64(a1, avx_step1);
-        _mm256_storeu_si256((__m256i *)(void *)&state_avx[0], updated0);
-        _mm256_storeu_si256((__m256i *)(void *)&state_avx[4], updated1);
-        _mm256_zeroupper();
-    }
-    end = clock();
-    avx_ms = 1000.0 * (double)(end - begin) / CLOCKS_PER_SEC;
+    memcpy(state_avx, (const void[]){
+        0x100000001ull, 0x200000002ull, 0x300000003ull, 0x400000004ull,
+        0x500000005ull, 0x600000006ull, 0x700000007ull, 1ull
+    }, sizeof(state_avx));
+    avx_ms = benchmark_iter_stw_avx2(state_avx, step, iterations);
     checksum += state_avx[0] + state_avx[7];
 
     if (memcmp(state_sse, state_avx, sizeof(state_sse)) != 0) {
@@ -650,7 +664,7 @@ benchmark_iter_stw(void)
         return;
     }
 
-    printf("3D JIT iterator update (%d pixels): SSE2 %.2f ms, AVX2 %.2f ms, checksum %016llx\\n",
+    printf("3D JIT iterator update (%d pixels): SSE2 %.2f ms, AVX2+VZEROUPPER %.2f ms, checksum %016llx\\n",
            iterations, sse_ms, avx_ms, (unsigned long long)checksum);
     if (avx_ms > 0.0)
         printf("3D JIT iterator speed ratio (SSE2 / AVX2): %.3fx\\n", sse_ms / avx_ms);
