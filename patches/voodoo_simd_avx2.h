@@ -13,10 +13,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(COMPAQ_VOODOO3_DISABLE_AVX2)
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 #    include <immintrin.h>
-#    define COMPAQ_VOODOO3_HAVE_AVX2_KERNEL 1
-#    define COMPAQ_VOODOO3_AVX2_TARGET __attribute__((target("avx2")))
+#    if !defined(COMPAQ_VOODOO3_DISABLE_AVX2)
+#        define COMPAQ_VOODOO3_HAVE_AVX2_KERNEL 1
+#        define COMPAQ_VOODOO3_AVX2_TARGET __attribute__((target("avx2")))
+#    else
+#        define COMPAQ_VOODOO3_HAVE_AVX2_KERNEL 0
+#        define COMPAQ_VOODOO3_AVX2_TARGET
+#    endif
 #else
 #    define COMPAQ_VOODOO3_HAVE_AVX2_KERNEL 0
 #    define COMPAQ_VOODOO3_AVX2_TARGET
