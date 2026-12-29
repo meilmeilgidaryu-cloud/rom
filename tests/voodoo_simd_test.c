@@ -55,6 +55,13 @@ check_fallback_dispatch(void)
                 return 1;
             }
         }
+        {
+            uint32_t source[16] = {0};
+            if (compaq_voodoo3_overlay_scale_h(destination, source, 8, 0x100000u) != 0) {
+                fprintf(stderr, "non-AVX2 scale dispatch did not select scalar fallback\\n");
+                return 1;
+            }
+        }
     }
     return 0;
 }
@@ -192,6 +199,121 @@ check_expand(void)
 
 
 #define BILINEAR_LINE_PIXELS 8192
+
+static int
+check_overlay_scale_h(void)
+{
+    static const int counts[] = {1, 7, 8, 9, 15, 16, 63, 64, 65, 127, 640};
+    static const uint32_t steps[] = {
+        0u, 1u, 0x00010000u, 0x00080000u, 0x000fffffu,
+        0x00100000u, 0x00180000u, 0x002a0000u, 0x003fffffu
+    };
+    uint32_t *source = (uint32_t *)malloc(BILINEAR_LINE_PIXELS * sizeof(uint32_t));
+    uint32_t *actual = (uint32_t *)malloc(642 * sizeof(uint32_t));
+    uint32_t *expected = (uint32_t *)malloc(640 * sizeof(uint32_t));
+    int failed = 0;
+
+    if (!source || !actual || !expected) {
+        fprintf(stderr, "allocation failed in horizontal overlay scale test\\n");
+        free(source); free(actual); free(expected);
+        return 1;
+    }
+    for (uint32_t i = 0; i < BILINEAR_LINE_PIXELS; i++)
+        source[i] = palette_value(i * 19u + 0x7351u);
+
+    for (size_t si = 0; si < sizeof(steps) / sizeof(steps[0]) && !failed; si++) {
+        for (size_t ci = 0; ci < sizeof(counts) / sizeof(counts[0]) && !failed; ci++) {
+            const int count = counts[ci];
+            const uint32_t dudx = steps[si];
+            actual[0] = 0xa55aa55au;
+            actual[count + 1] = 0x5aa55aa5u;
+            const int done = compaq_voodoo3_overlay_scale_h(actual + 1, source, count, dudx);
+            const int expected_done = compaq_voodoo3_avx2_available() ? (count & ~7) : 0;
+            uint32_t src_x = 0;
+
+            if (done != expected_done) {
+                fprintf(stderr, "scale vector tail mismatch count=%d done=%d expected=%d\\n",
+                        count, done, expected_done);
+                failed = 1;
+                break;
+            }
+            for (int x = 0; x < count; x++) {
+                expected[x] = source[src_x >> 20];
+                src_x += dudx;
+            }
+            for (int x = done; x < count; x++) {
+                const uint32_t pos = (uint32_t)x * dudx;
+                actual[x + 1] = source[pos >> 20];
+            }
+            for (int x = 0; x < count; x++) {
+                if (actual[x + 1] != expected[x]) {
+                    fprintf(stderr, "scale mismatch count=%d dudx=%08x pixel=%d actual=%08x expected=%08x\\n",
+                            count, dudx, x, actual[x + 1], expected[x]);
+                    failed = 1;
+                    break;
+                }
+            }
+            if (actual[0] != 0xa55aa55au || actual[count + 1] != 0x5aa55aa5u) {
+                fprintf(stderr, "overlay scale AVX2 store crossed its output bounds\\n");
+                failed = 1;
+            }
+        }
+    }
+
+    free(source); free(actual); free(expected);
+    return failed;
+}
+
+static void
+benchmark_overlay_scale_h(void)
+{
+    enum { count = 640, iterations = 2000 };
+    uint32_t *source = (uint32_t *)malloc(BILINEAR_LINE_PIXELS * sizeof(uint32_t));
+    uint32_t dst[count];
+    volatile uint32_t checksum = 0;
+    const uint32_t dudx = 0x000a0000u;
+    clock_t begin, end;
+    double scalar_ms, simd_ms;
+
+    if (!source) {
+        fprintf(stderr, "overlay scale benchmark skipped: allocation failed\\n");
+        return;
+    }
+    for (uint32_t i = 0; i < BILINEAR_LINE_PIXELS; i++)
+        source[i] = palette_value(i * 23u + 0x4567u);
+
+    begin = clock();
+    for (int it = 0; it < iterations; it++) {
+        uint32_t src_x = 0;
+        for (int x = 0; x < count; x++) {
+            dst[x] = source[src_x >> 20];
+            src_x += dudx;
+        }
+        checksum += dst[(it * 17) % count];
+    }
+    end = clock();
+    scalar_ms = 1000.0 * (double)(end - begin) / CLOCKS_PER_SEC;
+
+    begin = clock();
+    for (int it = 0; it < iterations; it++) {
+        const int done = compaq_voodoo3_overlay_scale_h(dst, source, count, dudx);
+        if (done != count) {
+            fprintf(stderr, "overlay scale benchmark expected full vector coverage, got %d pixels\\n", done);
+            break;
+        }
+        checksum += dst[(it * 17) % count];
+    }
+    end = clock();
+    simd_ms = 1000.0 * (double)(end - begin) / CLOCKS_PER_SEC;
+
+    printf("Overlay horizontal-scale benchmark (%d pixels, %d iterations): scalar %.2f ms, AVX2 %.2f ms, checksum %08x\\n",
+           count, iterations, scalar_ms, simd_ms, (uint32_t)checksum);
+    if (simd_ms > 0.0)
+        printf("Overlay scale speed ratio (scalar / AVX2): %.3fx\\n", scalar_ms / simd_ms);
+
+    free(source);
+}
+
 
 /* Scalar reference copied from the upstream overlay interpolation arithmetic. */
 static void
@@ -441,7 +563,7 @@ main(void)
 {
     printf("Compaq Voodoo3 AVX2 kernels: %s\n",
            compaq_voodoo3_avx2_available() ? "AVX2 available" : "AVX2 unavailable; scalar fallback");
-    if (check_fallback_dispatch() || check_lookup() || check_expand() || check_overlay_bilinear()) {
+    if (check_fallback_dispatch() || check_lookup() || check_expand() || check_overlay_bilinear() || check_overlay_scale_h()) {
         fprintf(stderr, "SIMD parity tests FAILED\n");
         return 1;
     }
@@ -449,6 +571,7 @@ main(void)
     if (compaq_voodoo3_avx2_available()) {
         benchmark();
         benchmark_overlay_bilinear();
+        benchmark_overlay_scale_h();
     }
     return 0;
 }
