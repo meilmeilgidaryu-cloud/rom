@@ -404,8 +404,7 @@ $newWinSaveLoop = @'
 '@
 $codegenSource = Replace-Unique $codegenSource $oldWinSaveLoop $newWinSaveLoop 'Win64 XMM save slots'
 
-$oldWinEpilogue = @'
-#if _WIN64
+$oldWinRestoreLoop = @'
     for (int i = 0; i < (int) (sizeof(voodoo_win64_xmm_saved) / sizeof(voodoo_win64_xmm_saved[0])); i++) {
         int xmm = voodoo_win64_xmm_saved[i];
 
@@ -418,16 +417,8 @@ $oldWinEpilogue = @'
         addbyte(0x24);
         addbyte(i * 16);
     }
-    addbyte(0x48); /*ADD RSP, 0x78*/
-    addbyte(0x83);
-    addbyte(0xc4);
-    addbyte(0x78);
-#endif
-
-    addbyte(0x41); /*POP R15*/
 '@
-$newWinEpilogue = @'
-#if _WIN64
+$newWinRestoreLoop = @'
     for (int i = 0; i < xmm_saved_count; i++) {
         int xmm = voodoo_win64_xmm_saved[i];
 
@@ -448,10 +439,29 @@ $newWinEpilogue = @'
             addlong(i * 16);
         }
     }
+'@
+$codegenSource = Replace-Unique $codegenSource $oldWinRestoreLoop $newWinRestoreLoop 'Win64 XMM restore slots'
+
+$oldWinStackRelease = @'
+    addbyte(0x48); /*ADD RSP, 0x78*/
+    addbyte(0x83);
+    addbyte(0xc4);
+    addbyte(0x78);
+'@
+$newWinStackRelease = @'
     addbyte(0x48); /*ADD RSP, imm32: 0x78 or 0x98*/
     addbyte(0x81);
     addbyte(0xc4);
     addlong(xmm_stack_size);
+'@
+$codegenSource = Replace-Unique $codegenSource $oldWinStackRelease $newWinStackRelease 'Win64 JIT stack release'
+
+$oldWinVzero = @'
+#endif
+
+    addbyte(0x41); /*POP R15*/
+'@
+$newWinVzero = @'
 #endif
     if (voodoo_codegen_has_avx2) {
         addbyte(0xc5); /*VZEROUPPER before returning to legacy SSE code*/
@@ -461,7 +471,7 @@ $newWinEpilogue = @'
 
     addbyte(0x41); /*POP R15*/
 '@
-$codegenSource = Replace-Unique $codegenSource $oldWinEpilogue $newWinEpilogue 'Win64 JIT register restore and AVX cleanup'
+$codegenSource = Replace-Unique $codegenSource $oldWinVzero $newWinVzero 'Win64 JIT epilogue VZEROUPPER'
 
 $oldInitialLoads = @'
     block_pos = codegen_xmm_state(code_block, block_pos, 0xf3, 0x6f, 8, offsetof(voodoo_state_t, ib)); /*MOVDQU XMM8, state->ib*/
