@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: compaq-voodoo3-windows-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows-ucrt64:
     name: Windows x64 / UCRT64 / Qt 6 / Release
