@@ -656,31 +656,6 @@ voodoo_codegen_init(voodoo_t *voodoo)
 '@
 $codegenSource = Replace-Unique $codegenSource $oldInit $newInit 'AVX2 runtime CPU detection'
 
-$oldEpilogue = @'
-    addbyte(0x48); /*ADD RSP, 0x78*/
-    addbyte(0x83);
-    addbyte(0xc4);
-    addbyte(0x78);
-#endif
-
-    addbyte(0x41); /*POP R15*/
-'@
-$newEpilogue = @'
-    addbyte(0x48); /*ADD RSP, xmm_stack_size*/
-    addbyte(0x83);
-    addbyte(0xc4);
-    addbyte(xmm_stack_size);
-#endif
-    if (voodoo_codegen_has_avx2) {
-        addbyte(0xc5); /*VZEROUPPER before returning to legacy SSE code*/
-        addbyte(0xf8);
-        addbyte(0x77);
-    }
-
-    addbyte(0x41); /*POP R15*/
-'@
-$codegenSource = Replace-Unique $codegenSource $oldEpilogue $newEpilogue 'Win64 JIT epilogue and AVX upper-state cleanup'
-
 # --- Write all three patched upstream files ---------------------------------
 
 Copy-Item -LiteralPath $headerSource -Destination $headerTarget -Force
