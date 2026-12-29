@@ -62,6 +62,48 @@ compaq_voodoo3_rgb565_lookup_avx2(uint32_t *dst, const uint8_t *src,
 }
 
 /*
+ * Expand the three-channel 565 CLUT mapping used by Banshee overlay scanout.
+ * Each 16-bit pixel contributes one blue, green and red table index. The
+ * table ranges are disjoint byte lanes, so OR exactly matches the upstream
+ * SSSE3 XOR-combine implementation.
+ */
+COMPAQ_VOODOO3_AVX2_TARGET
+static inline int
+compaq_voodoo3_rgb565_lut_avx2(uint32_t *dst, const uint8_t *src,
+                               int count, const uint32_t *lut, uint32_t alpha)
+{
+    const __m256i blue_mask = _mm256_set1_epi32(0x001f);
+    const __m256i green_mask = _mm256_set1_epi32(0x003f);
+    const __m256i green_base = _mm256_set1_epi32(32);
+    const __m256i red_base = _mm256_set1_epi32(96);
+    const __m256i alpha_bits = _mm256_set1_epi32((int)(alpha & 0xff000000u));
+    int x = 0;
+
+    for (; x + 8 <= count; x += 8) {
+        const __m128i packed = _mm_loadu_si128(
+            (const __m128i *)(const void *)(src + (size_t)x * 2));
+        const __m256i color = _mm256_cvtepu16_epi32(packed);
+        const __m256i blue_index = _mm256_and_si256(color, blue_mask);
+        const __m256i green_index = _mm256_add_epi32(
+            _mm256_and_si256(_mm256_srli_epi32(color, 5), green_mask), green_base);
+        const __m256i red_index = _mm256_add_epi32(
+            _mm256_srli_epi32(color, 11), red_base);
+        const __m256i blue = _mm256_i32gather_epi32(
+            (const int *)(const void *)lut, blue_index, 4);
+        const __m256i green = _mm256_i32gather_epi32(
+            (const int *)(const void *)lut, green_index, 4);
+        const __m256i red = _mm256_i32gather_epi32(
+            (const int *)(const void *)lut, red_index, 4);
+        const __m256i rgb = _mm256_or_si256(_mm256_or_si256(blue, green), red);
+
+        _mm256_storeu_si256((__m256i *)(void *)(dst + x),
+                            _mm256_or_si256(rgb, alpha_bits));
+    }
+
+    return x;
+}
+
+/*
  * Expand RGB565 to the same 0xAARRGGBB bit layout as the existing Banshee
  * scanout fallback. This intentionally does not replicate low color bits:
  * it preserves the exact legacy bit-shift behavior for pixel parity.
@@ -227,6 +269,23 @@ compaq_voodoo3_rgb565_lookup(uint32_t *dst, const uint8_t *src, int count,
     (void)src;
     (void)count;
     (void)palette;
+#endif
+    return 0;
+}
+
+static inline int
+compaq_voodoo3_rgb565_lut(uint32_t *dst, const uint8_t *src, int count,
+                          const uint32_t *lut, uint32_t alpha)
+{
+#if COMPAQ_VOODOO3_HAVE_AVX2_KERNEL
+    if (count >= 8 && compaq_voodoo3_avx2_available())
+        return compaq_voodoo3_rgb565_lut_avx2(dst, src, count, lut, alpha);
+#else
+    (void)dst;
+    (void)src;
+    (void)count;
+    (void)lut;
+    (void)alpha;
 #endif
     return 0;
 }
