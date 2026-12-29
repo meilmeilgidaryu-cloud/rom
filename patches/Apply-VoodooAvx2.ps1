@@ -346,11 +346,11 @@ $oldWinPrologue = @'
 $newWinPrologue = @'
     /* Preserve XMM6-XMM12 for SSE2 plus XMM13-XMM14 for the AVX2 YMM state. */
     const int xmm_saved_count = voodoo_codegen_has_avx2 ? 9 : 7;
-    const uint8_t xmm_stack_size = voodoo_codegen_has_avx2 ? 0x98 : 0x78;
-    addbyte(0x48); /*SUB RSP, xmm_stack_size*/
-    addbyte(0x83);
+    const int xmm_stack_size = voodoo_codegen_has_avx2 ? 0x98 : 0x78;
+    addbyte(0x48); /*SUB RSP, imm32: 0x78 or 0x98*/
+    addbyte(0x81);
     addbyte(0xec);
-    addbyte(xmm_stack_size);
+    addlong(xmm_stack_size);
     for (int i = 0; i < xmm_saved_count; i++) {
 '@
 $codegenSource = Replace-Unique $codegenSource $oldWinPrologue $newWinPrologue 'Win64 JIT stack prologue'
@@ -391,10 +391,10 @@ $newWinEpilogue = @'
         addbyte(0x24);
         addbyte(i * 16);
     }
-    addbyte(0x48); /*ADD RSP, xmm_stack_size*/
-    addbyte(0x83);
+    addbyte(0x48); /*ADD RSP, imm32: 0x78 or 0x98*/
+    addbyte(0x81);
     addbyte(0xc4);
-    addbyte(xmm_stack_size);
+    addlong(xmm_stack_size);
 #endif
     if (voodoo_codegen_has_avx2) {
         addbyte(0xc5); /*VZEROUPPER before returning to legacy SSE code*/
