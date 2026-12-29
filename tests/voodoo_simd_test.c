@@ -623,17 +623,23 @@ benchmark_iter_stw(void)
         return;
     }
 
-    __m256i a0 = _mm256_loadu_si256((const __m256i *)(const void *)&state_avx[0]);
-    __m256i a1 = _mm256_loadu_si256((const __m256i *)(const void *)&state_avx[4]);
     const __m256i avx_step0 = _mm256_loadu_si256((const __m256i *)(const void *)&step[0]);
     const __m256i avx_step1 = _mm256_loadu_si256((const __m256i *)(const void *)&step[4]);
 
+    /*
+     * Model the proposed JIT sequence accurately: load the live iterator
+     * state from memory, apply two 256-bit additions, store it, then execute
+     * VZEROUPPER before the next legacy SSE2 pixel body.
+     */
     begin = clock();
     for (int it = 0; it < iterations; it++) {
-        a0 = _mm256_add_epi64(a0, avx_step0);
-        a1 = _mm256_add_epi64(a1, avx_step1);
-        _mm256_storeu_si256((__m256i *)(void *)&state_avx[0], a0);
-        _mm256_storeu_si256((__m256i *)(void *)&state_avx[4], a1);
+        const __m256i a0 = _mm256_loadu_si256((const __m256i *)(const void *)&state_avx[0]);
+        const __m256i a1 = _mm256_loadu_si256((const __m256i *)(const void *)&state_avx[4]);
+        const __m256i updated0 = _mm256_add_epi64(a0, avx_step0);
+        const __m256i updated1 = _mm256_add_epi64(a1, avx_step1);
+        _mm256_storeu_si256((__m256i *)(void *)&state_avx[0], updated0);
+        _mm256_storeu_si256((__m256i *)(void *)&state_avx[4], updated1);
+        _mm256_zeroupper();
     }
     end = clock();
     avx_ms = 1000.0 * (double)(end - begin) / CLOCKS_PER_SEC;
