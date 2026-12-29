@@ -28,6 +28,7 @@ A version-checked PowerShell patch applies our own kernels to the upstream Bansh
 - RGB565 to 32-bit palette conversion uses eight-pixel AVX2 gathers.
 - RGB565 direct channel expansion uses eight-pixel AVX2 integer operations.
 - Bilinear video-overlay interpolation processes eight output pixels at a time with AVX2 gathers and integer multiply/accumulate operations.
+- Horizontal overlay scaling uses AVX2 gathers to select eight source pixels per vector batch.
 - The overlay kernel preserves the original 16-bit coefficient truncation, 32-bit product wrap and exact integer-coordinate special case.
 - Unaligned source/destination pointers and non-multiple-of-eight tails are supported.
 - Runtime CPU detection selects AVX2 only when supported. Otherwise the existing SSSE3 path or scalar implementation handles the pixels.
@@ -37,7 +38,7 @@ The x64 3D pixel pipeline already has an SSE2-based JIT code generator. We delib
 
 ### Correctness tests and measurement
 
-tests/voodoo_simd_test.c checks all 65,536 RGB565 values against scalar reference results, multiple alpha values, unaligned addresses and vector-tail lengths. The overlay test compares AVX2 against the upstream scalar interpolation across multiple source steps, vertical coefficients, row widths and exact-pixel corner cases. Windows CI runs the AVX2-enabled build and a second build with AVX2 forcibly disabled, verifying that baseline fallback dispatch remains valid. The AVX2-enabled run prints scanout and overlay microbenchmarks. The benchmarks are diagnostic: no speedup is claimed until the Windows runner's measured output confirms it.
+tests/voodoo_simd_test.c checks all 65,536 RGB565 values against scalar reference results, multiple alpha values, unaligned addresses and vector-tail lengths. The overlay tests compare AVX2 against the upstream scalar interpolation/scaler across multiple source steps, vertical coefficients, row widths and exact-pixel corner cases. Windows CI runs the AVX2-enabled build and a second build with AVX2 forcibly disabled, verifying that baseline fallback dispatch remains valid. The AVX2-enabled run prints scanout and overlay microbenchmarks. The benchmarks are diagnostic: no speedup is claimed until the Windows runner's measured output confirms it.
 
 ## ROM handling
 
@@ -93,7 +94,7 @@ GitHub Actions uses the GitHub-hosted windows-2022 runner, MSYS2 UCRT64, GCC, CM
 1. Checks out the package repository and the pinned 86Box revision.
 2. Verifies the Compaq hardware profile exists.
 3. Applies the package-owned AVX2 patch.
-4. Runs AVX2 and forced-scalar parity checks, then scanout and bilinear-overlay benchmarks.
+4. Runs AVX2 and forced-scalar parity checks, then scanout, bilinear-overlay and horizontal-scale benchmarks.
 5. Builds and uploads the Windows x64 Release package.
 
 No self-hosted runner is configured.
