@@ -368,6 +368,42 @@ $newWinPrologue = @'
 '@
 $codegenSource = Replace-Unique $codegenSource $oldWinPrologue $newWinPrologue 'Win64 JIT stack prologue'
 
+$oldWinSaveLoop = @'
+        int xmm = voodoo_win64_xmm_saved[i];
+
+        addbyte(0xf3); /*MOVDQU [RSP+i*16], XMMn*/
+        if (xmm >= 8)
+            addbyte(0x44);
+        addbyte(0x0f);
+        addbyte(0x7f);
+        addbyte(0x44 | ((xmm & 7) << 3));
+        addbyte(0x24);
+        addbyte(i * 16);
+    }
+'@
+$newWinSaveLoop = @'
+        int xmm = voodoo_win64_xmm_saved[i];
+
+        addbyte(0xf3); /*MOVDQU [RSP+slot], XMMn*/
+        if (xmm >= 8)
+            addbyte(0x44);
+        addbyte(0x0f);
+        addbyte(0x7f);
+        if (i < 8) {
+            /* Slots 0..7 fit a signed disp8 (0..112). */
+            addbyte(0x44 | ((xmm & 7) << 3));
+            addbyte(0x24);
+            addbyte(i * 16);
+        } else {
+            /* Slot 8 is +128, so it requires a disp32 encoding. */
+            addbyte(0x84 | ((xmm & 7) << 3));
+            addbyte(0x24);
+            addlong(i * 16);
+        }
+    }
+'@
+$codegenSource = Replace-Unique $codegenSource $oldWinSaveLoop $newWinSaveLoop 'Win64 XMM save slots'
+
 $oldWinEpilogue = @'
 #if _WIN64
     for (int i = 0; i < (int) (sizeof(voodoo_win64_xmm_saved) / sizeof(voodoo_win64_xmm_saved[0])); i++) {
@@ -395,14 +431,22 @@ $newWinEpilogue = @'
     for (int i = 0; i < xmm_saved_count; i++) {
         int xmm = voodoo_win64_xmm_saved[i];
 
-        addbyte(0xf3); /*MOVDQU XMMn, [RSP+i*16]*/
+        addbyte(0xf3); /*MOVDQU XMMn, [RSP+slot]*/
         if (xmm >= 8)
             addbyte(0x44);
         addbyte(0x0f);
         addbyte(0x6f);
-        addbyte(0x44 | ((xmm & 7) << 3));
-        addbyte(0x24);
-        addbyte(i * 16);
+        if (i < 8) {
+            /* Slots 0..7 fit a signed disp8 (0..112). */
+            addbyte(0x44 | ((xmm & 7) << 3));
+            addbyte(0x24);
+            addbyte(i * 16);
+        } else {
+            /* Slot 8 is +128, so it requires a disp32 encoding. */
+            addbyte(0x84 | ((xmm & 7) << 3));
+            addbyte(0x24);
+            addlong(i * 16);
+        }
     }
     addbyte(0x48); /*ADD RSP, imm32: 0x78 or 0x98*/
     addbyte(0x81);
