@@ -283,4 +283,35 @@ compaq_voodoo3_overlay_scale_h(uint32_t *dst, const uint32_t *src,
     return 0;
 }
 
+/*
+ * Advance the eight packed 64-bit values used by the 3D JIT:
+ *   [TMU0 S,T, TMU1 S,T, TMU0 W, TMU1 W, W, (pixel_count, texel_count)].
+ * The final qword contains the two 32-bit counters in their native layout.
+ */
+COMPAQ_VOODOO3_AVX2_TARGET
+static inline void
+compaq_voodoo3_iter_stw_avx2(uint64_t state[8], const uint64_t step[8])
+{
+    const __m256i state_st = _mm256_loadu_si256((const __m256i *)(const void *)&state[0]);
+    const __m256i step_st = _mm256_loadu_si256((const __m256i *)(const void *)&step[0]);
+    const __m256i state_w_count = _mm256_loadu_si256((const __m256i *)(const void *)&state[4]);
+    const __m256i step_w_count = _mm256_loadu_si256((const __m256i *)(const void *)&step[4]);
+
+    _mm256_storeu_si256((__m256i *)(void *)&state[0], _mm256_add_epi64(state_st, step_st));
+    _mm256_storeu_si256((__m256i *)(void *)&state[4], _mm256_add_epi64(state_w_count, step_w_count));
+}
+
+static inline void
+compaq_voodoo3_iter_stw(uint64_t state[8], const uint64_t step[8])
+{
+#if COMPAQ_VOODOO3_HAVE_AVX2_KERNEL
+    if (compaq_voodoo3_avx2_available()) {
+        compaq_voodoo3_iter_stw_avx2(state, step);
+        return;
+    }
+#endif
+    for (int i = 0; i < 8; i++)
+        state[i] += step[i];
+}
+
 #endif /* COMPAQ_VOODOO3_SIMD_AVX2_H */
