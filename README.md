@@ -36,10 +36,10 @@ The supplied image was inspected as follows:
 
    ```powershell
    Set-ExecutionPolicy -Scope Process Bypass
-   .\scripts\Install-CompaqVoodoo3.ps1 -RomPath "C:\Path\V3_3500_AGP_SD_2.15.05_Compaq.rom" -Box86Directory "C:\86Box"
+   .\scripts\Install-CompaqVoodoo3.ps1 -RomPath "C:\Path\V3_3500_AGP_SD_2.15.05_Compaq.rom" -RomRoot "$env:LOCALAPPDATA\86Box\roms"
    ```
 
-   The script verifies the exact ROM hash and option-ROM header before installing it into `C:\86Box\roms\video\voodoo\`.
+   The script verifies the exact ROM hash and option-ROM header before installing it into `%LOCALAPPDATA%\86Box\roms\video\voodoo\`. You can instead pass the VM-specific `roms` directory or the `roms` directory beside `86Box.exe` if that is the search root your machine uses.
 
 4. In 86Box, open **Settings → Video**:
    - Select **3dfx Voodoo3 3500 AGP**.
