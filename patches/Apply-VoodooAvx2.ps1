@@ -177,8 +177,13 @@ $oldTmuAlign = @'
     _Alignas(16) int64_t tmu0_s;
 '@
 $newTmuAlign = @'
+#if defined(__amd64__) || defined(_M_X64)
     /*Two aligned YMM blocks: S/T pairs, then W pairs plus packed pixel counters.*/
     _Alignas(32) int64_t tmu0_s;
+#else
+    /* Keep the original ARM64 alignment and layout contract. */
+    _Alignas(16) int64_t tmu0_s;
+#endif
 '@
 $renderSource = Replace-Unique $renderSource $oldTmuAlign $newTmuAlign '32-byte TMU iterator alignment'
 
@@ -188,7 +193,9 @@ $oldStepFields = @'
 '@
 $newStepFields = @'
     _Alignas(16) uint32_t pixel_step_rgba[4];
+#if defined(__amd64__) || defined(_M_X64)
     _Alignas(32) uint64_t pixel_step_stw_avx2[8];
+#endif
     uint64_t pixel_step_stw[7];
 '@
 $renderSource = Replace-Unique $renderSource $oldStepFields $newStepFields 'AVX2 packed TMU iterator step array'
@@ -220,7 +227,8 @@ $newStepTail = @'
     state->pixel_step_count[1] = 0; /*texel_count, which nothing reads*/
     state->pixel_step_z        = params->dZdX * (uint32_t) dir;
 
-    /* Match the SSE2 path, including its unused-TMU and packed-counter behavior. */
+#if defined(__amd64__) || defined(_M_X64)
+    /* Match the SSE2 path, including unused-TMU and packed-counter behavior. */
     state->pixel_step_stw_avx2[0] = tmu_used[0] ? params->tmu[0].dSdX * dir : 0;
     state->pixel_step_stw_avx2[1] = tmu_used[0] ? params->tmu[0].dTdX * dir : 0;
     state->pixel_step_stw_avx2[2] = tmu_used[1] ? params->tmu[1].dSdX * dir : 0;
@@ -230,6 +238,7 @@ $newStepTail = @'
     state->pixel_step_stw_avx2[6] = params->dWdX * dir;
     state->pixel_step_stw_avx2[7] = ((uint64_t)state->pixel_step_count[1] << 32) |
                                      state->pixel_step_count[0];
+#endif
 '@
 $renderSource = Replace-Unique $renderSource $oldStepTail $newStepTail 'packed TMU iterator steps'
 
