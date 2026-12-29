@@ -34,6 +34,169 @@ rgb565_reference(uint16_t c, uint32_t alpha)
            ((uint32_t)(c & 0xf800) << 8) | alpha;
 }
 
+
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+__attribute__((target("ssse3,no-avx")))
+static int
+rgb565_lut_ssse3(uint32_t *dst, const uint8_t *src, int count,
+                 const uint32_t *lut, uint32_t alpha)
+{
+    const __m128i mask_b = _mm_set1_epi16(0x1f);
+    const __m128i mask_g = _mm_set1_epi16(0x3f);
+    const __m128i sub = _mm_set1_epi8(16);
+    const __m128i a = _mm_set1_epi8((char)(alpha >> 24));
+    __m128i table[8];
+    int x;
+
+    for (int i = 0; i < 8; i++) {
+        const __m128i shift = _mm_cvtsi32_si128((i < 2) ? 0 : ((i < 6) ? 8 : 16));
+        __m128i part[4];
+        for (int j = 0; j < 4; j++)
+            part[j] = _mm_srl_epi32(
+                _mm_loadu_si128((const __m128i *)(const void *)&lut[(i * 16) + j * 4]), shift);
+        table[i] = _mm_packus_epi16(_mm_packs_epi32(part[0], part[1]),
+                                     _mm_packs_epi32(part[2], part[3]));
+    }
+    table[1] = _mm_xor_si128(table[1], table[0]);
+    table[5] = _mm_xor_si128(table[5], table[4]);
+    table[4] = _mm_xor_si128(table[4], table[3]);
+    table[3] = _mm_xor_si128(table[3], table[2]);
+    table[7] = _mm_xor_si128(table[7], table[6]);
+
+    for (x = 0; x + 16 <= count; x += 16) {
+        const __m128i c0 = _mm_loadu_si128((const __m128i *)(const void *)&src[x * 2]);
+        const __m128i c1 = _mm_loadu_si128((const __m128i *)(const void *)&src[x * 2 + 16]);
+        __m128i b = _mm_packus_epi16(_mm_and_si128(c0, mask_b), _mm_and_si128(c1, mask_b));
+        __m128i g = _mm_packus_epi16(_mm_and_si128(_mm_srli_epi16(c0, 5), mask_g),
+                                      _mm_and_si128(_mm_srli_epi16(c1, 5), mask_g));
+        __m128i r = _mm_packus_epi16(_mm_srli_epi16(c0, 11), _mm_srli_epi16(c1, 11));
+        __m128i index, bg, ra;
+
+        b = _mm_xor_si128(_mm_shuffle_epi8(table[0], b),
+                          _mm_shuffle_epi8(table[1], _mm_sub_epi8(b, sub)));
+        r = _mm_xor_si128(_mm_shuffle_epi8(table[6], r),
+                          _mm_shuffle_epi8(table[7], _mm_sub_epi8(r, sub)));
+        index = g;
+        g = _mm_shuffle_epi8(table[2], index);
+        for (int i = 3; i < 6; i++) {
+            index = _mm_sub_epi8(index, sub);
+            g = _mm_xor_si128(g, _mm_shuffle_epi8(table[i], index));
+        }
+
+        bg = _mm_unpacklo_epi8(b, g);
+        ra = _mm_unpacklo_epi8(r, a);
+        _mm_storeu_si128((__m128i *)(void *)&dst[x], _mm_unpacklo_epi16(bg, ra));
+        _mm_storeu_si128((__m128i *)(void *)&dst[x + 4], _mm_unpackhi_epi16(bg, ra));
+        bg = _mm_unpackhi_epi8(b, g);
+        ra = _mm_unpackhi_epi8(r, a);
+        _mm_storeu_si128((__m128i *)(void *)&dst[x + 8], _mm_unpacklo_epi16(bg, ra));
+        _mm_storeu_si128((__m128i *)(void *)&dst[x + 12], _mm_unpackhi_epi16(bg, ra));
+    }
+    return x;
+}
+#endif
+
+static void
+build_rgb565_lut(uint32_t lut[128])
+{
+    for (uint32_t i = 0; i < 32; i++)
+        lut[i] = palette_value(i * 17u + 0x1234u) & 0xffu;
+    for (uint32_t i = 0; i < 64; i++)
+        lut[32 + i] = (palette_value(i * 31u + 0x2345u) & 0xffu) << 8;
+    for (uint32_t i = 0; i < 32; i++)
+        lut[96 + i] = (palette_value(i * 47u + 0x3456u) & 0xffu) << 16;
+}
+
+static void
+rgb565_lut_scalar(uint32_t *dst, const uint8_t *src, int count,
+                  const uint32_t *lut, uint32_t alpha)
+{
+    for (int x = 0; x < count; x++) {
+        uint16_t value;
+        memcpy(&value, src + (size_t)x * 2, sizeof(value));
+        dst[x] = lut[value & 31] | lut[32 + ((value >> 5) & 63)] |
+                 lut[96 + (value >> 11)] | (alpha & 0xff000000u);
+    }
+}
+
+static int
+check_rgb565_lut(void)
+{
+    uint16_t *src = (uint16_t *)malloc((PIXELS + 8) * sizeof(uint16_t));
+    uint32_t *reference = (uint32_t *)malloc((PIXELS + 8) * sizeof(uint32_t));
+    uint32_t *actual = (uint32_t *)malloc((PIXELS + 8) * sizeof(uint32_t));
+    uint32_t lut[128];
+    const uint32_t alphas[] = {0u, 0x12000000u, 0xff000000u};
+    int failed = 0;
+
+    if (!src || !reference || !actual) {
+        fprintf(stderr, "allocation failed in RGB565 CLUT test\n");
+        free(src); free(reference); free(actual);
+        return 1;
+    }
+    build_rgb565_lut(lut);
+    for (uint32_t i = 0; i < PIXELS; i++)
+        src[i] = (uint16_t)i;
+
+    for (size_t a = 0; a < sizeof(alphas) / sizeof(alphas[0]) && !failed; a++) {
+        rgb565_lut_scalar(reference, (const uint8_t *)src, PIXELS, lut, alphas[a]);
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+        if (__builtin_cpu_supports("ssse3")) {
+            const int done = rgb565_lut_ssse3(actual, (const uint8_t *)src, PIXELS, lut, alphas[a]);
+            rgb565_lut_scalar(actual + done, (const uint8_t *)src + (size_t)done * 2,
+                              PIXELS - done, lut, alphas[a]);
+            if (memcmp(reference, actual, PIXELS * sizeof(uint32_t)) != 0) {
+                fprintf(stderr, "SSSE3 RGB565 CLUT parity mismatch alpha=%08x\n", alphas[a]);
+                failed = 1;
+                break;
+            }
+        }
+#endif
+        if (compaq_voodoo3_avx2_available()) {
+            const int done = compaq_voodoo3_rgb565_lut(actual, (const uint8_t *)src,
+                                                       PIXELS, lut, alphas[a]);
+            if (done != PIXELS || memcmp(reference, actual, PIXELS * sizeof(uint32_t)) != 0) {
+                fprintf(stderr, "AVX2 RGB565 CLUT parity mismatch alpha=%08x done=%d\n", alphas[a], done);
+                failed = 1;
+            }
+        }
+    }
+
+    if (!failed && compaq_voodoo3_avx2_available()) {
+        for (int n = 1; n <= 65 && !failed; n++) {
+            const uint8_t *odd_src = (const uint8_t *)src + 1;
+            actual[0] = 0xa55aa55au;
+            actual[n + 1] = 0x5aa55aa5u;
+            const int done = compaq_voodoo3_rgb565_lut(actual + 1, odd_src, n, lut, 0xff000000u);
+            if (done != (n & ~7)) {
+                fprintf(stderr, "AVX2 CLUT tail mismatch n=%d done=%d\n", n, done);
+                failed = 1;
+                break;
+            }
+            rgb565_lut_scalar(actual + done + 1, odd_src + (size_t)done * 2,
+                              n - done, lut, 0xff000000u);
+            for (int x = 0; x < n; x++) {
+                uint16_t value;
+                memcpy(&value, odd_src + (size_t)x * 2, sizeof(value));
+                const uint32_t expected = lut[value & 31] |
+                    lut[32 + ((value >> 5) & 63)] | lut[96 + (value >> 11)] | 0xff000000u;
+                if (actual[x + 1] != expected) {
+                    fprintf(stderr, "unaligned CLUT mismatch n=%d x=%d\n", n, x);
+                    failed = 1;
+                    break;
+                }
+            }
+            if (actual[0] != 0xa55aa55au || actual[n + 1] != 0x5aa55aa5u) {
+                fprintf(stderr, "CLUT AVX2 output bounds failed\n");
+                failed = 1;
+            }
+        }
+    }
+
+    free(src); free(reference); free(actual);
+    return failed;
+}
+
 static int
 check_fallback_dispatch(void)
 {
@@ -51,6 +214,10 @@ check_fallback_dispatch(void)
         }
         if (compaq_voodoo3_rgb565_expand(destination, (const uint8_t *)source, 8, 0xff000000u) != 0) {
             fprintf(stderr, "non-AVX2 expand dispatch did not select scalar fallback\n");
+            return 1;
+        }
+        if (compaq_voodoo3_rgb565_lut(destination, (const uint8_t *)source, 8, palette, 0xff000000u) != 0) {
+            fprintf(stderr, "non-AVX2 CLUT dispatch did not select scalar fallback\n");
             return 1;
         }
         {
@@ -865,6 +1032,72 @@ benchmark_iter_stw(void)
         printf("3D JIT iterator speed ratio (SSE2 / AVX2): %.3fx\n", sse_ms / avx_ms);
 }
 
+
+static void
+benchmark_rgb565_lut(void)
+{
+    enum { count = 640 * 480, iterations = 120 };
+    uint16_t *src = (uint16_t *)malloc((size_t)count * sizeof(uint16_t));
+    uint32_t *dst = (uint32_t *)malloc((size_t)count * sizeof(uint32_t));
+    uint32_t lut[128];
+    volatile uint32_t checksum = 0;
+    clock_t begin, end;
+    double scalar_ms, ssse3_ms = 0.0, avx2_ms = 0.0;
+
+    if (!src || !dst) {
+        fprintf(stderr, "RGB565 CLUT benchmark skipped: allocation failed\n");
+        free(src); free(dst);
+        return;
+    }
+    build_rgb565_lut(lut);
+    for (int x = 0; x < count; x++)
+        src[x] = (uint16_t)((x * 40503u + (x >> 3)) & 0xffffu);
+
+    begin = clock();
+    for (int it = 0; it < iterations; it++) {
+        rgb565_lut_scalar(dst, (const uint8_t *)src, count, lut, 0xff000000u);
+        checksum += dst[(it * 7919) % count];
+    }
+    end = clock();
+    scalar_ms = 1000.0 * (double)(end - begin) / CLOCKS_PER_SEC;
+
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+    if (__builtin_cpu_supports("ssse3")) {
+        begin = clock();
+        for (int it = 0; it < iterations; it++) {
+            const int done = rgb565_lut_ssse3(dst, (const uint8_t *)src, count, lut, 0xff000000u);
+            rgb565_lut_scalar(dst + done, (const uint8_t *)src + (size_t)done * 2,
+                              count - done, lut, 0xff000000u);
+            checksum += dst[(it * 7919) % count];
+        }
+        end = clock();
+        ssse3_ms = 1000.0 * (double)(end - begin) / CLOCKS_PER_SEC;
+    }
+#endif
+
+    if (compaq_voodoo3_avx2_available()) {
+        begin = clock();
+        for (int it = 0; it < iterations; it++) {
+            const int done = compaq_voodoo3_rgb565_lut(dst, (const uint8_t *)src,
+                                                       count, lut, 0xff000000u);
+            rgb565_lut_scalar(dst + done, (const uint8_t *)src + (size_t)done * 2,
+                              count - done, lut, 0xff000000u);
+            checksum += dst[(it * 7919) % count];
+        }
+        end = clock();
+        avx2_ms = 1000.0 * (double)(end - begin) / CLOCKS_PER_SEC;
+    }
+
+    printf("RGB565 CLUT conversion (%d x %d, %d iterations): scalar %.2f ms, SSSE3 %.2f ms, AVX2 triple-gather %.2f ms, checksum %08x\n",
+           640, 480, iterations, scalar_ms, ssse3_ms, avx2_ms, (uint32_t)checksum);
+    if (ssse3_ms > 0.0)
+        printf("SSSE3 / scalar speed ratio: %.3fx\n", scalar_ms / ssse3_ms);
+    if (avx2_ms > 0.0 && ssse3_ms > 0.0)
+        printf("AVX2 / SSSE3 speed ratio: %.3fx\n", ssse3_ms / avx2_ms);
+
+    free(src); free(dst);
+}
+
 static void
 benchmark(void)
 {
@@ -919,13 +1152,14 @@ main(void)
 {
     printf("Compaq Voodoo3 AVX2 kernels: %s\n",
            compaq_voodoo3_avx2_available() ? "AVX2 available" : "AVX2 unavailable; scalar fallback");
-    if (check_fallback_dispatch() || check_lookup() || check_expand() || check_overlay_bilinear() || check_overlay_scale_h() || check_iter_stw() || check_generated_jit_ymm()) {
+    if (check_fallback_dispatch() || check_lookup() || check_expand() || check_rgb565_lut() || check_overlay_bilinear() || check_overlay_scale_h() || check_iter_stw() || check_generated_jit_ymm()) {
         fprintf(stderr, "SIMD parity tests FAILED\n");
         return 1;
     }
     printf("SIMD parity tests passed (exhaustive 65,536 RGB565 values when AVX2 is available).\n");
     if (compaq_voodoo3_avx2_available()) {
         benchmark();
+        benchmark_rgb565_lut();
         benchmark_overlay_bilinear();
         benchmark_overlay_scale_h();
         benchmark_iter_stw();
