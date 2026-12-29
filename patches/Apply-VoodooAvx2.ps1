@@ -110,8 +110,10 @@ $oldClut = @'
 '@
 $newClut = @'
 #if defined(__x86_64__)
+#    if defined(COMPAQ_VOODOO3_ENABLE_AVX2_CLUT)
         if (count >= 8)
             x = compaq_voodoo3_rgb565_lut(dst, src, count, lut, alpha);
+#    endif
         if ((x == 0) && (count >= 16) && __builtin_cpu_supports("ssse3"))
             x = banshee_565_to_32_ssse3(dst, src, count, lut, alpha);
 #endif
