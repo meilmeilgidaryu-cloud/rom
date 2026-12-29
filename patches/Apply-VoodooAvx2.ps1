@@ -430,7 +430,6 @@ $newInitialLoads = @'
     block_pos = codegen_xmm_state(code_block, block_pos, 0xf3, 0x6f, 8, offsetof(voodoo_state_t, ib)); /*MOVDQU XMM8, state->ib*/
     if (voodoo_codegen_has_avx2) {
         block_pos = codegen_ymm_load_state(code_block, block_pos, 13, offsetof(voodoo_state_t, tmu0_s));
-        block_pos = codegen_ymm_load_state(code_block, block_pos, 14, offsetof(voodoo_state_t, tmu0_w));
         /* S/T of perspective-corrected units need the same initial rounding as the SSE2 path. */
         for (int tmu = 0; tmu < 2; tmu++) {
             if (tmu_used[tmu] && (params->textureMode[tmu] & 1))
@@ -438,6 +437,8 @@ $newInitialLoads = @'
                                                    VOODOO_CONST(voodoo_stw_round_avx2[tmu]));
         }
         block_pos = codegen_ymm_store_state(code_block, block_pos, 13, offsetof(voodoo_state_t, tmu0_s));
+        /* Do not carry dirty YMM upper halves into the legacy SSE2 pixel body. */
+        addbyte(0xc5); addbyte(0xf8); addbyte(0x77); /*VZEROUPPER*/
     } else {
         block_pos = codegen_xmm_state(code_block, block_pos, 0xf3, 0x6f, 9, offsetof(voodoo_state_t, tmu0_s)); /*MOVDQU XMM9, state->tmu0_s*/
         block_pos = codegen_xmm_state(code_block, block_pos, 0xf3, 0x6f, 10, offsetof(voodoo_state_t, tmu1_s)); /*MOVDQU XMM10, state->tmu1_s*/
@@ -476,11 +477,21 @@ $oldJitUpdates = @'
 '@
 $newJitUpdates = @'
     if (voodoo_codegen_has_avx2) {
-        /* Two VPADDQ operations advance all seven 64-bit iterators and both packed counters. */
+        /*
+         * Reload the iterators for this pixel, apply two 256-bit additions,
+         * and write them back. VZEROUPPER is required before the next pixel's
+         * legacy SSE2 shading instructions; this avoids repeated AVX/SSE
+         * transition penalties and avoids depending on YMM upper-half state.
+         */
+        block_pos = codegen_ymm_load_state(code_block, block_pos, 13, offsetof(voodoo_state_t, tmu0_s));
         block_pos = codegen_ymm_add_state(code_block, block_pos, 13, offsetof(voodoo_state_t, pixel_step_stw_avx2));
         block_pos = codegen_ymm_store_state(code_block, block_pos, 13, offsetof(voodoo_state_t, tmu0_s));
+
+        block_pos = codegen_ymm_load_state(code_block, block_pos, 14, offsetof(voodoo_state_t, tmu0_w));
         block_pos = codegen_ymm_add_state(code_block, block_pos, 14, offsetof(voodoo_state_t, pixel_step_stw_avx2) + 4 * sizeof(uint64_t));
         block_pos = codegen_ymm_store_state(code_block, block_pos, 14, offsetof(voodoo_state_t, tmu0_w));
+
+        addbyte(0xc5); addbyte(0xf8); addbyte(0x77); /*VZEROUPPER*/
     } else {
         if (tmu_used[0]) {
             block_pos = codegen_xmm_state(code_block, block_pos, 0x66, 0xd4, 9, offsetof(voodoo_state_t, pixel_step_stw[0])); /*PADDQ XMM9, state->pixel_step_stw[0]*/
@@ -514,12 +525,14 @@ $oldJitUnround = @'
 '@
 $newJitUnround = @'
     if (voodoo_codegen_has_avx2) {
+        block_pos = codegen_ymm_load_state(code_block, block_pos, 13, offsetof(voodoo_state_t, tmu0_s));
         for (int tmu = 0; tmu < 2; tmu++) {
             if (tmu_used[tmu] && (params->textureMode[tmu] & 1))
                 block_pos = codegen_ymm_add_const(code_block, block_pos, 13,
                                                    VOODOO_CONST(voodoo_stw_unround_avx2[tmu]));
         }
         block_pos = codegen_ymm_store_state(code_block, block_pos, 13, offsetof(voodoo_state_t, tmu0_s));
+        addbyte(0xc5); addbyte(0xf8); addbyte(0x77); /*VZEROUPPER*/
     } else {
         for (int tmu = 0; tmu < 2; tmu++) {
             if (!tmu_used[tmu] || !(params->textureMode[tmu] & 1))
