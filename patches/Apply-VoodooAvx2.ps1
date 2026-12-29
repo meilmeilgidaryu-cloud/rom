@@ -355,6 +355,57 @@ $newWinPrologue = @'
 '@
 $codegenSource = Replace-Unique $codegenSource $oldWinPrologue $newWinPrologue 'Win64 JIT stack prologue'
 
+$oldWinEpilogue = @'
+#if _WIN64
+    for (int i = 0; i < (int) (sizeof(voodoo_win64_xmm_saved) / sizeof(voodoo_win64_xmm_saved[0])); i++) {
+        int xmm = voodoo_win64_xmm_saved[i];
+
+        addbyte(0xf3); /*MOVDQU XMMn, [RSP+i*16]*/
+        if (xmm >= 8)
+            addbyte(0x44);
+        addbyte(0x0f);
+        addbyte(0x6f);
+        addbyte(0x44 | ((xmm & 7) << 3));
+        addbyte(0x24);
+        addbyte(i * 16);
+    }
+    addbyte(0x48); /*ADD RSP, 0x78*/
+    addbyte(0x83);
+    addbyte(0xc4);
+    addbyte(0x78);
+#endif
+
+    addbyte(0x41); /*POP R15*/
+'@
+$newWinEpilogue = @'
+#if _WIN64
+    for (int i = 0; i < xmm_saved_count; i++) {
+        int xmm = voodoo_win64_xmm_saved[i];
+
+        addbyte(0xf3); /*MOVDQU XMMn, [RSP+i*16]*/
+        if (xmm >= 8)
+            addbyte(0x44);
+        addbyte(0x0f);
+        addbyte(0x6f);
+        addbyte(0x44 | ((xmm & 7) << 3));
+        addbyte(0x24);
+        addbyte(i * 16);
+    }
+    addbyte(0x48); /*ADD RSP, xmm_stack_size*/
+    addbyte(0x83);
+    addbyte(0xc4);
+    addbyte(xmm_stack_size);
+#endif
+    if (voodoo_codegen_has_avx2) {
+        addbyte(0xc5); /*VZEROUPPER before returning to legacy SSE code*/
+        addbyte(0xf8);
+        addbyte(0x77);
+    }
+
+    addbyte(0x41); /*POP R15*/
+'@
+$codegenSource = Replace-Unique $codegenSource $oldWinEpilogue $newWinEpilogue 'Win64 JIT register restore and AVX cleanup'
+
 $oldInitialLoads = @'
     block_pos = codegen_xmm_state(code_block, block_pos, 0xf3, 0x6f, 8, offsetof(voodoo_state_t, ib)); /*MOVDQU XMM8, state->ib*/
     block_pos = codegen_xmm_state(code_block, block_pos, 0xf3, 0x6f, 9, offsetof(voodoo_state_t, tmu0_s)); /*MOVDQU XMM9, state->tmu0_s*/
