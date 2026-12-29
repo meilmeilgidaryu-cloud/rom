@@ -91,6 +91,95 @@ compaq_voodoo3_rgb565_expand_avx2(uint32_t *dst, const uint8_t *src,
 
     return x;
 }
+/*
+ * Four-sample bilinear video overlay interpolation. The math intentionally
+ * mirrors banshee_overlay_bilinear(): 16-bit truncated coefficients,
+ * 32-bit wrapping coefficient products, RGB-only output and the exact
+ * integer-coordinate special case.
+ */
+COMPAQ_VOODOO3_AVX2_TARGET
+static inline int
+compaq_voodoo3_overlay_bilinear_avx2(uint32_t *dst, const uint32_t *line0,
+                                     const uint32_t *line1, int count,
+                                     uint32_t dudx, unsigned int y_coeff)
+{
+    const __m256i lanes = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+    const __m256i step = _mm256_set1_epi32((int)dudx);
+    const __m256i one = _mm256_set1_epi32(1);
+    const __m256i zero = _mm256_setzero_si256();
+    const __m256i full = _mm256_set1_epi32(0x10000);
+    const __m256i yv = _mm256_set1_epi32((int)y_coeff);
+    const __m256i inv_y = _mm256_set1_epi32((int)(0x10000u - y_coeff));
+    const __m256i byte_mask = _mm256_set1_epi32(0xff);
+    const __m256i rgb_mask = _mm256_set1_epi32(0x00ffffff);
+    int x = 0;
+
+    for (; x + 8 <= count; x += 8) {
+        const uint32_t base_pos = (uint32_t)x * dudx;
+        const __m256i pos = _mm256_add_epi32(
+            _mm256_set1_epi32((int)base_pos),
+            _mm256_mullo_epi32(lanes, step));
+        const __m256i index0 = _mm256_srli_epi32(pos, 20);
+        const __m256i index1 = _mm256_add_epi32(index0, one);
+        const __m256i x_coeff = _mm256_srli_epi32(
+            _mm256_and_si256(pos, _mm256_set1_epi32(0x000fffff)), 4);
+        const __m256i inv_x = _mm256_sub_epi32(full, x_coeff);
+
+        /* Match the original uint32_t multiplication followed by >> 16. */
+        const __m256i c0 = _mm256_srli_epi32(_mm256_mullo_epi32(inv_x, inv_y), 16);
+        const __m256i c1 = _mm256_srli_epi32(_mm256_mullo_epi32(x_coeff, inv_y), 16);
+        const __m256i c2 = _mm256_srli_epi32(_mm256_mullo_epi32(inv_x, yv), 16);
+        const __m256i c3 = _mm256_srli_epi32(_mm256_mullo_epi32(x_coeff, yv), 16);
+
+        const __m256i top0 = _mm256_i32gather_epi32(
+            (const int *)(const void *)line0, index0, 4);
+        const __m256i top1 = _mm256_i32gather_epi32(
+            (const int *)(const void *)line0, index1, 4);
+        const __m256i bottom0 = _mm256_i32gather_epi32(
+            (const int *)(const void *)line1, index0, 4);
+        const __m256i bottom1 = _mm256_i32gather_epi32(
+            (const int *)(const void *)line1, index1, 4);
+
+        const __m256i b0 = _mm256_and_si256(top0, byte_mask);
+        const __m256i b1 = _mm256_and_si256(top1, byte_mask);
+        const __m256i b2 = _mm256_and_si256(bottom0, byte_mask);
+        const __m256i b3 = _mm256_and_si256(bottom1, byte_mask);
+        const __m256i g0 = _mm256_and_si256(_mm256_srli_epi32(top0, 8), byte_mask);
+        const __m256i g1 = _mm256_and_si256(_mm256_srli_epi32(top1, 8), byte_mask);
+        const __m256i g2 = _mm256_and_si256(_mm256_srli_epi32(bottom0, 8), byte_mask);
+        const __m256i g3 = _mm256_and_si256(_mm256_srli_epi32(bottom1, 8), byte_mask);
+        const __m256i r0 = _mm256_and_si256(_mm256_srli_epi32(top0, 16), byte_mask);
+        const __m256i r1 = _mm256_and_si256(_mm256_srli_epi32(top1, 16), byte_mask);
+        const __m256i r2 = _mm256_and_si256(_mm256_srli_epi32(bottom0, 16), byte_mask);
+        const __m256i r3 = _mm256_and_si256(_mm256_srli_epi32(bottom1, 16), byte_mask);
+
+        const __m256i bsum = _mm256_add_epi32(
+            _mm256_add_epi32(_mm256_mullo_epi32(b0, c0), _mm256_mullo_epi32(b1, c1)),
+            _mm256_add_epi32(_mm256_mullo_epi32(b2, c2), _mm256_mullo_epi32(b3, c3)));
+        const __m256i gsum = _mm256_add_epi32(
+            _mm256_add_epi32(_mm256_mullo_epi32(g0, c0), _mm256_mullo_epi32(g1, c1)),
+            _mm256_add_epi32(_mm256_mullo_epi32(g2, c2), _mm256_mullo_epi32(g3, c3)));
+        const __m256i rsum = _mm256_add_epi32(
+            _mm256_add_epi32(_mm256_mullo_epi32(r0, c0), _mm256_mullo_epi32(r1, c1)),
+            _mm256_add_epi32(_mm256_mullo_epi32(r2, c2), _mm256_mullo_epi32(r3, c3)));
+
+        __m256i pixel = _mm256_or_si256(
+            _mm256_or_si256(_mm256_srli_epi32(bsum, 16),
+                            _mm256_slli_epi32(_mm256_srli_epi32(gsum, 16), 8)),
+            _mm256_slli_epi32(_mm256_srli_epi32(rsum, 16), 16));
+
+        if (y_coeff == 0) {
+            const __m256i exact_integer_x = _mm256_cmpeq_epi32(x_coeff, zero);
+            const __m256i original_pixel = _mm256_and_si256(top0, rgb_mask);
+            pixel = _mm256_blendv_epi8(pixel, original_pixel, exact_integer_x);
+        }
+
+        _mm256_storeu_si256((__m256i *)(void *)(dst + x), pixel);
+    }
+
+    return x;
+}
+
 #endif
 
 /*
@@ -125,6 +214,26 @@ compaq_voodoo3_rgb565_expand(uint32_t *dst, const uint8_t *src, int count,
     (void)src;
     (void)count;
     (void)alpha;
+#endif
+    return 0;
+}
+
+static inline int
+compaq_voodoo3_overlay_bilinear(uint32_t *dst, const uint32_t *line0,
+                                const uint32_t *line1, int count,
+                                uint32_t dudx, unsigned int y_coeff)
+{
+#if COMPAQ_VOODOO3_HAVE_AVX2_KERNEL
+    if (count >= 8 && compaq_voodoo3_avx2_available())
+        return compaq_voodoo3_overlay_bilinear_avx2(
+            dst, line0, line1, count, dudx, y_coeff);
+#else
+    (void)dst;
+    (void)line0;
+    (void)line1;
+    (void)count;
+    (void)dudx;
+    (void)y_coeff;
 #endif
     return 0;
 }
