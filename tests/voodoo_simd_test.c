@@ -571,6 +571,9 @@ check_iter_stw(void)
     return 0;
 }
 
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((target("avx2")))
+#endif
 static void
 benchmark_iter_stw(void)
 {
