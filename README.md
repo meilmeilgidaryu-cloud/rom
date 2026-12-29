@@ -35,7 +35,7 @@ The x64 3D pixel pipeline already has an SSE2-based JIT code generator. We delib
 
 ### Correctness tests and measurement
 
-tests/voodoo_simd_test.c checks all 65,536 RGB565 values against scalar reference results, multiple alpha values, unaligned addresses and vector-tail lengths. The Windows workflow compiles the test with baseline x64 flags, runs the parity tests, and prints a scanout lookup microbenchmark. The benchmark is diagnostic: no speedup is claimed until the Windows runner's measured output confirms it.
+tests/voodoo_simd_test.c checks all 65,536 RGB565 values against scalar reference results, multiple alpha values, unaligned addresses and vector-tail lengths. Windows CI runs the AVX2-enabled build and a second build with AVX2 forcibly disabled, verifying that baseline fallback dispatch remains valid. The AVX2-enabled run also prints a scanout lookup microbenchmark. The benchmark is diagnostic: no speedup is claimed until the Windows runner's measured output confirms it.
 
 ## ROM handling
 
@@ -90,7 +90,7 @@ GitHub Actions uses the GitHub-hosted windows-2022 runner, MSYS2 UCRT64, GCC, CM
 1. Checks out the package repository and the pinned 86Box revision.
 2. Verifies the Compaq hardware profile exists.
 3. Applies the package-owned AVX2 patch.
-4. Runs the SIMD parity tests and benchmark.
+4. Runs AVX2 and forced-scalar parity checks, then the scanout benchmark.
 5. Builds and uploads the Windows x64 Release package.
 
 No self-hosted runner is configured.
