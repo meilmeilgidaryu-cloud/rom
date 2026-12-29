@@ -8,6 +8,12 @@
 #include <string.h>
 #include <time.h>
 
+#if defined(_WIN64)
+#    define WIN32_LEAN_AND_MEAN
+#    define NOMINMAX
+#    include <windows.h>
+#endif
+
 #include "voodoo_simd_avx2.h"
 
 #define PIXELS 65536
@@ -510,6 +516,181 @@ benchmark_overlay_bilinear(void)
 }
 
 
+
+#if defined(_WIN64)
+/* Minimal executable-code harness for the exact VEX.256 encodings used by the JIT patch. */
+static void
+jit_emit_u8(uint8_t *code, size_t *position, uint8_t value)
+{
+    code[(*position)++] = value;
+}
+
+static void
+jit_emit_u32(uint8_t *code, size_t *position, uint32_t value)
+{
+    for (int shift = 0; shift < 32; shift += 8)
+        jit_emit_u8(code, position, (uint8_t)(value >> shift));
+}
+
+static void
+jit_emit_u64(uint8_t *code, size_t *position, uint64_t value)
+{
+    for (int shift = 0; shift < 64; shift += 8)
+        jit_emit_u8(code, position, (uint8_t)(value >> shift));
+}
+
+static void
+jit_emit_ymm_load_state(uint8_t *code, size_t *position, int ymm, int offset)
+{
+    jit_emit_u8(code, position, 0xc4);
+    jit_emit_u8(code, position, 0x61);
+    jit_emit_u8(code, position, 0x7e);
+    jit_emit_u8(code, position, 0x6f);
+    jit_emit_u8(code, position, (uint8_t)(0x87 | ((ymm & 7) << 3)));
+    jit_emit_u32(code, position, (uint32_t)offset);
+}
+
+static void
+jit_emit_ymm_store_state(uint8_t *code, size_t *position, int ymm, int offset)
+{
+    jit_emit_u8(code, position, 0xc4);
+    jit_emit_u8(code, position, 0x61);
+    jit_emit_u8(code, position, 0x7e);
+    jit_emit_u8(code, position, 0x7f);
+    jit_emit_u8(code, position, (uint8_t)(0x87 | ((ymm & 7) << 3)));
+    jit_emit_u32(code, position, (uint32_t)offset);
+}
+
+static void
+jit_emit_ymm_add_state(uint8_t *code, size_t *position, int ymm, int offset)
+{
+    jit_emit_u8(code, position, 0xc4);
+    jit_emit_u8(code, position, 0x61);
+    jit_emit_u8(code, position, (uint8_t)(0x05 | ((~ymm & 0x0f) << 3)));
+    jit_emit_u8(code, position, 0xd4);
+    jit_emit_u8(code, position, (uint8_t)(0x87 | ((ymm & 7) << 3)));
+    jit_emit_u32(code, position, (uint32_t)offset);
+}
+
+static void
+jit_emit_ymm_add_const_r10(uint8_t *code, size_t *position, int ymm, int offset)
+{
+    jit_emit_u8(code, position, 0xc4);
+    jit_emit_u8(code, position, 0x41);
+    jit_emit_u8(code, position, (uint8_t)(0x05 | ((~ymm & 0x0f) << 3)));
+    jit_emit_u8(code, position, 0xd4);
+    jit_emit_u8(code, position, (uint8_t)(0x82 | ((ymm & 7) << 3)));
+    jit_emit_u32(code, position, (uint32_t)offset);
+}
+
+typedef void (*voodoo_jit_ymm_test_fn)(uint64_t *state);
+
+static int
+check_generated_jit_ymm(void)
+{
+    _Alignas(32) uint64_t state[16];
+    _Alignas(32) uint64_t round_and_unround[8] = {
+        UINT64_C(0x2000), UINT64_C(0x2000), 0, 0,
+        UINT64_C(0xffffffffffffe000), UINT64_C(0xffffffffffffe000), 0, 0
+    };
+    uint64_t expected[8];
+    uint8_t *code;
+    size_t position = 0;
+    voodoo_jit_ymm_test_fn jit;
+
+    if (!compaq_voodoo3_avx2_available())
+        return 0;
+
+    for (int i = 0; i < 8; i++) {
+        state[i] = UINT64_C(0x1020304050607080) + (uint64_t)i * UINT64_C(0x111111111111111);
+        state[8 + i] = UINT64_C(0x0102030405060708) + (uint64_t)i * UINT64_C(0x100010001);
+        expected[i] = state[i] + state[8 + i];
+    }
+
+    code = (uint8_t *)VirtualAlloc(NULL, 4096, MEM_RESERVE | MEM_COMMIT,
+                                   PAGE_EXECUTE_READWRITE);
+    if (!code) {
+        fprintf(stderr, "VirtualAlloc failed for generated AVX2 JIT test (error=%lu)\\n",
+                (unsigned long)GetLastError());
+        return 1;
+    }
+
+    /* Win64 entry: save RDI, allocate the same 0x90-byte test frame, save XMM13/14. */
+    jit_emit_u8(code, &position, 0x57);                         /*PUSH RDI*/
+    jit_emit_u8(code, &position, 0x48); jit_emit_u8(code, &position, 0x81);
+    jit_emit_u8(code, &position, 0xec); jit_emit_u32(code, &position, 0x90); /*SUB RSP,0x90*/
+    jit_emit_u8(code, &position, 0xf3); jit_emit_u8(code, &position, 0x44);
+    jit_emit_u8(code, &position, 0x0f); jit_emit_u8(code, &position, 0x7f);
+    jit_emit_u8(code, &position, 0x6c); jit_emit_u8(code, &position, 0x24);
+    jit_emit_u8(code, &position, 0x70);                        /*MOVDQU [RSP+112],XMM13*/
+    jit_emit_u8(code, &position, 0xf3); jit_emit_u8(code, &position, 0x44);
+    jit_emit_u8(code, &position, 0x0f); jit_emit_u8(code, &position, 0x7f);
+    jit_emit_u8(code, &position, 0xb4); jit_emit_u8(code, &position, 0x24);
+    jit_emit_u32(code, &position, 128);                        /*MOVDQU [RSP+128],XMM14*/
+
+    jit_emit_u8(code, &position, 0x48); jit_emit_u8(code, &position, 0x89);
+    jit_emit_u8(code, &position, 0xcf);                        /*MOV RDI,RCX*/
+    jit_emit_u8(code, &position, 0x49); jit_emit_u8(code, &position, 0xba);
+    jit_emit_u64(code, &position, (uint64_t)(uintptr_t)round_and_unround); /*MOV R10,imm64*/
+
+    /* YMM13: TMU S/T; apply perspective round, pixel step, then remove the round. */
+    jit_emit_ymm_load_state(code, &position, 13, 0);
+    jit_emit_ymm_add_const_r10(code, &position, 13, 0);
+    jit_emit_ymm_add_state(code, &position, 13, 64);
+    jit_emit_ymm_add_const_r10(code, &position, 13, 32);
+    jit_emit_ymm_store_state(code, &position, 13, 0);
+
+    /* YMM14: TMU W/W and the packed global-W/pixel/texel counters. */
+    jit_emit_ymm_load_state(code, &position, 14, 32);
+    jit_emit_ymm_add_state(code, &position, 14, 96);
+    jit_emit_ymm_store_state(code, &position, 14, 32);
+    jit_emit_u8(code, &position, 0xc5); jit_emit_u8(code, &position, 0xf8);
+    jit_emit_u8(code, &position, 0x77);                        /*VZEROUPPER*/
+
+    /* Restore the two nonvolatile XMM low halves, including the disp32 slot at +128. */
+    jit_emit_u8(code, &position, 0xf3); jit_emit_u8(code, &position, 0x44);
+    jit_emit_u8(code, &position, 0x0f); jit_emit_u8(code, &position, 0x6f);
+    jit_emit_u8(code, &position, 0x6c); jit_emit_u8(code, &position, 0x24);
+    jit_emit_u8(code, &position, 0x70);                        /*MOVDQU XMM13,[RSP+112]*/
+    jit_emit_u8(code, &position, 0xf3); jit_emit_u8(code, &position, 0x44);
+    jit_emit_u8(code, &position, 0x0f); jit_emit_u8(code, &position, 0x6f);
+    jit_emit_u8(code, &position, 0xb4); jit_emit_u8(code, &position, 0x24);
+    jit_emit_u32(code, &position, 128);                        /*MOVDQU XMM14,[RSP+128]*/
+    jit_emit_u8(code, &position, 0x48); jit_emit_u8(code, &position, 0x81);
+    jit_emit_u8(code, &position, 0xc4); jit_emit_u32(code, &position, 0x90); /*ADD RSP,0x90*/
+    jit_emit_u8(code, &position, 0x5f);                        /*POP RDI*/
+    jit_emit_u8(code, &position, 0xc3);                        /*RET*/
+
+    if (!FlushInstructionCache(GetCurrentProcess(), code, position)) {
+        fprintf(stderr, "FlushInstructionCache failed for generated AVX2 JIT test\\n");
+        VirtualFree(code, 0, MEM_RELEASE);
+        return 1;
+    }
+
+    jit = (voodoo_jit_ymm_test_fn)(void *)code;
+    jit(state);
+
+    for (int i = 0; i < 8; i++) {
+        if (state[i] != expected[i]) {
+            fprintf(stderr, "generated YMM JIT mismatch lane=%d actual=%016llx expected=%016llx\\n",
+                    i, (unsigned long long)state[i], (unsigned long long)expected[i]);
+            VirtualFree(code, 0, MEM_RELEASE);
+            return 1;
+        }
+    }
+
+    VirtualFree(code, 0, MEM_RELEASE);
+    printf("Generated Win64 AVX2 JIT block passed (YMM13/14, R10 const gather, +128 disp32 save/restore).\\n");
+    return 0;
+}
+#else
+static int
+check_generated_jit_ymm(void)
+{
+    return 0;
+}
+#endif
+
 static uint64_t
 test_random64(uint64_t *state)
 {
@@ -738,7 +919,7 @@ main(void)
 {
     printf("Compaq Voodoo3 AVX2 kernels: %s\n",
            compaq_voodoo3_avx2_available() ? "AVX2 available" : "AVX2 unavailable; scalar fallback");
-    if (check_fallback_dispatch() || check_lookup() || check_expand() || check_overlay_bilinear() || check_overlay_scale_h() || check_iter_stw()) {
+    if (check_fallback_dispatch() || check_lookup() || check_expand() || check_overlay_bilinear() || check_overlay_scale_h() || check_iter_stw() || check_generated_jit_ymm()) {
         fprintf(stderr, "SIMD parity tests FAILED\n");
         return 1;
     }
