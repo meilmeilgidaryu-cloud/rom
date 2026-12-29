@@ -10,11 +10,11 @@ The current upstream 86Box source already contains a native device variant:
 - Variant: `Compaq Voodoo3 3500 TV`
 - Internal BIOS key: `compaq_voodoo3_3500_agp`
 - ROM path expected by 86Box: `roms/video/voodoo/V3_3500_AGP_SD_2.15.05_Compaq.rom`
-- Compaq PCI subsystem ID programmed by the emulator: `1212:4F12`
+- PCI subsystem identity programmed by the emulator: vendor `121A`, device `124F` (`SUBSYS_124F121A`)
 
 This is not a software renderer or a generic VGA substitute. It uses 86Box's existing Voodoo3/Banshee hardware model, including its 2D/3D engine, PCI/AGP integration, framebuffer and texture memory, FIFO, and rendering worker threads.
 
-Upstream implementation: [86Box/86Box](https://github.com/86Box/86Box), file `src/video/vid_voodoo_banshee.c`.
+The Compaq profile is distinct from the tuner-equipped retail 3500 variants; it represents the Compaq no-tuner board profile while retaining the Voodoo3 3500 AGP graphics engine. Upstream implementation: [86Box/86Box](https://github.com/86Box/86Box), file `src/video/vid_voodoo_banshee.c`.
 
 ## ROM handling
 
