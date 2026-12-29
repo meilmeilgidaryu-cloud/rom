@@ -7,6 +7,10 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Convert-ToLf([string]$Value) {
+    return $Value.Replace("`r`n", "`n")
+}
+
 $sourcePath = Join-Path $UpstreamRoot 'src/video/vid_voodoo_banshee.c'
 $headerSource = Join-Path $PSScriptRoot 'voodoo_simd_avx2.h'
 $headerTarget = Join-Path $UpstreamRoot 'src/video/voodoo_simd_avx2.h'
@@ -18,7 +22,7 @@ if (-not (Test-Path -LiteralPath $headerSource -PathType Leaf)) {
     throw "AVX2 kernel header not found: $headerSource"
 }
 
-$source = [System.IO.File]::ReadAllText($sourcePath)
+$source = Convert-ToLf ([System.IO.File]::ReadAllText($sourcePath))
 $includeLine = '#include "voodoo_simd_avx2.h"'
 if ($source.Contains($includeLine)) {
     Write-Host 'Compaq AVX2 scanout patch is already applied.'
@@ -27,18 +31,20 @@ if ($source.Contains($includeLine)) {
 }
 
 function Replace-Unique([string]$Text, [string]$Old, [string]$New, [string]$Name) {
-    $count = ([regex]::Matches($Text, [regex]::Escape($Old))).Count
+    $oldLf = Convert-ToLf $Old
+    $newLf = Convert-ToLf $New
+    $count = ([regex]::Matches($Text, [regex]::Escape($oldLf))).Count
     if ($count -ne 1) {
         throw "Expected exactly one $Name patch anchor, found $count. Upstream source changed; refusing an unsafe patch."
     }
-    return $Text.Replace($Old, $New)
+    return $Text.Replace($oldLf, $newLf)
 }
 
 $includeAnchor = '#include <86box/vid_msp3405d.h>'
 if (([regex]::Matches($source, [regex]::Escape($includeAnchor))).Count -ne 1) {
     throw 'Could not uniquely locate the Voodoo include block.'
 }
-$source = $source.Replace($includeAnchor, "$includeAnchor`r`n$includeLine")
+$source = $source.Replace($includeAnchor, "$includeAnchor`n$includeLine")
 
 $oldExpand = @'
     } else {
