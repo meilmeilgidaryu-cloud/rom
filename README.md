@@ -57,9 +57,10 @@ The installer verifies the complete file hash, file size, option-ROM header and 
 2. Keep your ROM file at a known location.
 3. Run PowerShell from the extracted package or repository:
 
-   powershell
+   ~~~powershell
    Set-ExecutionPolicy -Scope Process Bypass
    .\scripts\Install-CompaqVoodoo3.ps1 -RomPath "C:\Path\V3_3500_AGP_SD_2.15.05_Compaq.rom" -RomRoot "$env:LOCALAPPDATA\86Box\roms"
+   ~~~
 
    The script installs the image into %LOCALAPPDATA%\86Box\roms\video\voodoo\. You can instead pass the VM-specific roms directory or the roms directory beside 86Box.exe if that is the search root used by your installation.
 
