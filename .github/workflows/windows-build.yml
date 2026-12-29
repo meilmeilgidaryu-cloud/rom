@@ -85,7 +85,7 @@ jobs:
         shell: pwsh
         run: .\patches\Apply-VoodooAvx2.ps1 -UpstreamRoot (Join-Path $PWD 'upstream')
 
-      - name: Verify AVX2 kernels and RGB565 parity
+      - name: Verify AVX2 kernels and pixel parity
         run: |
           mkdir -p .simd-test
           gcc -O3 -std=c11 -Wall -Wextra -Werror -I patches tests/voodoo_simd_test.c -o .simd-test/voodoo_simd_test.exe
@@ -120,7 +120,7 @@ jobs:
             "Device: Compaq Voodoo3 3500 TV",
             "BIOS key: compaq_voodoo3_3500_agp",
             "ROM path: roms/video/voodoo/V3_3500_AGP_SD_2.15.05_Compaq.rom",
-            "SIMD: AVX2 runtime dispatch for RGB565 scanout; scalar fallback retained",
+            "SIMD: AVX2 RGB565 scanout and bilinear overlay interpolation; scalar fallback retained",
             "3D pixel JIT: existing SSE2 path retained pending parity-tested AVX2 work",
             "Build: Windows x64 UCRT64 Qt 6 Release"
           ) | Set-Content (Join-Path $destination 'BUILD-INFO.txt')
