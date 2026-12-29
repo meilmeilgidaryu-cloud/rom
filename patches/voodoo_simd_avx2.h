@@ -13,7 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(COMPAQ_VOODOO3_DISABLE_AVX2)
 #    include <immintrin.h>
 #    define COMPAQ_VOODOO3_HAVE_AVX2_KERNEL 1
 #    define COMPAQ_VOODOO3_AVX2_TARGET __attribute__((target("avx2")))
