@@ -263,6 +263,8 @@ check_overlay_bilinear(void)
                 const int count = counts[ci];
                 const uint32_t dudx = steps[si];
                 const unsigned int y_coeff = y_coeffs[yi];
+                actual[0] = 0xa55aa55au;
+                actual[count + 1] = 0x5aa55aa5u;
                 const int done = compaq_voodoo3_overlay_bilinear(
                     actual + 1, line0, line1, count, dudx, y_coeff);
                 const int expected_done = compaq_voodoo3_avx2_available() ? (count & ~7) : 0;
@@ -302,8 +304,6 @@ check_overlay_bilinear(void)
                     actual[x + 1] = (y_coeff == 0 && x_coeff == 0) ? (top[0] & 0xffffff) : pixel;
                 }
 
-                actual[0] = 0xa55aa55au;
-                actual[count + 1] = 0x5aa55aa5u;
                 for (int x = 0; x < count; x++) {
                     if (actual[x + 1] != expected[x]) {
                         fprintf(stderr,
@@ -360,10 +360,10 @@ benchmark_overlay_bilinear(void)
     for (int it = 0; it < iterations; it++) {
         const int done = compaq_voodoo3_overlay_bilinear(
             dst, line0, line1, count, dudx, y_coeff);
-        if (done < count)
-            overlay_reference_row(dst + done, line0 + ((uint32_t)done * dudx >> 20),
-                                  line1 + ((uint32_t)done * dudx >> 20),
-                                  count - done, dudx, y_coeff);
+        if (done != count) {
+            fprintf(stderr, "overlay benchmark expected full vector coverage, got %d pixels\\n", done);
+            break;
+        }
         checksum += dst[(it * 17) % count];
     }
     end = clock();
