@@ -1,0 +1,115 @@
+name: Windows x64 86Box build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-ucrt64:
+    name: Windows x64 / UCRT64 / Qt 6 / Release
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout package repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Checkout upstream 86Box
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 86Box/86Box
+          ref: master
+          path: upstream
+          fetch-depth: 1
+
+      - name: Verify native Compaq device exists upstream
+        shell: pwsh
+        run: |
+          $source = Get-Content upstream/src/video/vid_voodoo_banshee.c -Raw
+          $required = @(
+            'TYPE_V3_3500_COMPAQ',
+            'compaq_voodoo3_3500_agp',
+            'V3_3500_AGP_SD_2.15.05_Compaq.rom',
+            '0x4f'
+          )
+          foreach ($token in $required) {
+            if (-not $source.Contains($token)) {
+              throw "Upstream 86Box source is missing required Compaq Voodoo3 support token: $token"
+            }
+          }
+
+      - name: Set up MSYS2 UCRT64 build dependencies
+        uses: msys2/setup-msys2@66cd2cce69caa17b53920067426061ca1de3a884 # v2.32.0
+        with:
+          release: true
+          update: true
+          cache: true
+          msystem: UCRT64
+          pacboy: >-
+            ninja:p
+            cmake:p
+            gcc:p
+            pkgconf:p
+            freetype:p
+            sdl3:p
+            zlib:p
+            libpng:p
+            openal:p
+            rtmidi:p
+            libslirp:p
+            fluidsynth:p
+            libserialport:p
+            qt6-static:p
+            libwebp:p
+            libtiff:p
+            qt6-base:p
+            qt6-tools:p
+            qt6-translations:p
+            vulkan-headers:p
+            llvm-openmp:p
+            zstd:p
+            libarchive:p
+            libiconv:p
+
+      - name: Configure optimized Release build
+        run: cmake -S . -B build --preset regular -D QT=ON -D USE_QT6=ON
+        working-directory: upstream
+
+      - name: Build 86Box
+        run: cmake --build build --parallel
+        working-directory: upstream
+
+      - name: Install package
+        run: cmake --install build
+        working-directory: upstream
+
+      - name: Add Compaq device installation materials
+        shell: pwsh
+        run: |
+          $destination = Join-Path $PWD 'upstream/build/artifacts/Compaq-Voodoo3-3500'
+          New-Item -ItemType Directory -Path $destination -Force | Out-Null
+          Copy-Item README.md $destination
+          Copy-Item scripts/Install-CompaqVoodoo3.ps1 $destination
+          Copy-Item config/CompaqVoodoo3-3500-performance.ini $destination
+          @(
+            "Upstream repository: https://github.com/86Box/86Box",
+            "Upstream ref: master",
+            "Device: Compaq Voodoo3 3500 TV",
+            "BIOS key: compaq_voodoo3_3500_agp",
+            "ROM path: roms/video/voodoo/V3_3500_AGP_SD_2.15.05_Compaq.rom",
+            "Build: Windows x64 UCRT64 Qt 6 Release"
+          ) | Set-Content (Join-Path $destination 'BUILD-INFO.txt')
+
+      - name: Upload Windows package
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: Compaq-Voodoo3-3500-86Box-Windows-x64
+          path: upstream/build/artifacts/**
+          if-no-files-found: error
+          retention-days: 30
