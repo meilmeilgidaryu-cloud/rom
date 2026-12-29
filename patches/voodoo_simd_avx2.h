@@ -185,6 +185,30 @@ compaq_voodoo3_overlay_bilinear_avx2(uint32_t *dst, const uint32_t *line0,
     return x;
 }
 
+/* AVX2 horizontal overlay scale: gather the source pixel selected by Dudx. */
+COMPAQ_VOODOO3_AVX2_TARGET
+static inline int
+compaq_voodoo3_overlay_scale_h_avx2(uint32_t *dst, const uint32_t *src,
+                                    int count, uint32_t dudx)
+{
+    const __m256i lanes = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+    const __m256i step = _mm256_set1_epi32((int)dudx);
+    int x = 0;
+
+    for (; x + 8 <= count; x += 8) {
+        const uint32_t base_pos = (uint32_t)x * dudx;
+        const __m256i pos = _mm256_add_epi32(
+            _mm256_set1_epi32((int)base_pos),
+            _mm256_mullo_epi32(lanes, step));
+        const __m256i indices = _mm256_srli_epi32(pos, 20);
+        const __m256i pixels = _mm256_i32gather_epi32(
+            (const int *)(const void *)src, indices, 4);
+        _mm256_storeu_si256((__m256i *)(void *)(dst + x), pixels);
+    }
+
+    return x;
+}
+
 #endif
 
 /*
@@ -239,6 +263,22 @@ compaq_voodoo3_overlay_bilinear(uint32_t *dst, const uint32_t *line0,
     (void)count;
     (void)dudx;
     (void)y_coeff;
+#endif
+    return 0;
+}
+
+static inline int
+compaq_voodoo3_overlay_scale_h(uint32_t *dst, const uint32_t *src,
+                               int count, uint32_t dudx)
+{
+#if COMPAQ_VOODOO3_HAVE_AVX2_KERNEL
+    if (count >= 8 && compaq_voodoo3_avx2_available())
+        return compaq_voodoo3_overlay_scale_h_avx2(dst, src, count, dudx);
+#else
+    (void)dst;
+    (void)src;
+    (void)count;
+    (void)dudx;
 #endif
     return 0;
 }
