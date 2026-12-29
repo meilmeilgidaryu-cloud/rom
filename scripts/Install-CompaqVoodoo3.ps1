@@ -6,7 +6,7 @@ param(
 
     [Parameter(Mandatory = $true)]
     [ValidateScript({ Test-Path -LiteralPath $_ -PathType Container })]
-    [string]$86BoxDirectory
+    [string]$Box86Directory
 )
 
 Set-StrictMode -Version Latest
