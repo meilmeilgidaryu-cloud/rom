@@ -126,10 +126,15 @@ compaq_voodoo3_overlay_bilinear_avx2(uint32_t *dst, const uint32_t *line0,
         const __m256i inv_x = _mm256_sub_epi32(full, x_coeff);
 
         /* Match the original uint32_t multiplication followed by >> 16. */
-        const __m256i c0 = _mm256_srli_epi32(_mm256_mullo_epi32(inv_x, inv_y), 16);
-        const __m256i c1 = _mm256_srli_epi32(_mm256_mullo_epi32(x_coeff, inv_y), 16);
-        const __m256i c2 = _mm256_srli_epi32(_mm256_mullo_epi32(inv_x, yv), 16);
-        const __m256i c3 = _mm256_srli_epi32(_mm256_mullo_epi32(x_coeff, yv), 16);
+        const __m256i coefficient_mask = _mm256_set1_epi32(0xffff);
+        const __m256i c0 = _mm256_and_si256(
+            _mm256_srli_epi32(_mm256_mullo_epi32(inv_x, inv_y), 16), coefficient_mask);
+        const __m256i c1 = _mm256_and_si256(
+            _mm256_srli_epi32(_mm256_mullo_epi32(x_coeff, inv_y), 16), coefficient_mask);
+        const __m256i c2 = _mm256_and_si256(
+            _mm256_srli_epi32(_mm256_mullo_epi32(inv_x, yv), 16), coefficient_mask);
+        const __m256i c3 = _mm256_and_si256(
+            _mm256_srli_epi32(_mm256_mullo_epi32(x_coeff, yv), 16), coefficient_mask);
 
         const __m256i top0 = _mm256_i32gather_epi32(
             (const int *)(const void *)line0, index0, 4);
