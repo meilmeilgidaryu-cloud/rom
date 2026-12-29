@@ -64,7 +64,7 @@ check_fallback_dispatch(void)
         {
             uint32_t source[16] = {0};
             if (compaq_voodoo3_overlay_scale_h(destination, source, 8, 0x100000u) != 0) {
-                fprintf(stderr, "non-AVX2 scale dispatch did not select scalar fallback\\n");
+                fprintf(stderr, "non-AVX2 scale dispatch did not select scalar fallback\n");
                 return 1;
             }
         }
@@ -220,7 +220,7 @@ check_overlay_scale_h(void)
     int failed = 0;
 
     if (!source || !actual || !expected) {
-        fprintf(stderr, "allocation failed in horizontal overlay scale test\\n");
+        fprintf(stderr, "allocation failed in horizontal overlay scale test\n");
         free(source); free(actual); free(expected);
         return 1;
     }
@@ -238,7 +238,7 @@ check_overlay_scale_h(void)
             uint32_t src_x = 0;
 
             if (done != expected_done) {
-                fprintf(stderr, "scale vector tail mismatch count=%d done=%d expected=%d\\n",
+                fprintf(stderr, "scale vector tail mismatch count=%d done=%d expected=%d\n",
                         count, done, expected_done);
                 failed = 1;
                 break;
@@ -253,14 +253,14 @@ check_overlay_scale_h(void)
             }
             for (int x = 0; x < count; x++) {
                 if (actual[x + 1] != expected[x]) {
-                    fprintf(stderr, "scale mismatch count=%d dudx=%08x pixel=%d actual=%08x expected=%08x\\n",
+                    fprintf(stderr, "scale mismatch count=%d dudx=%08x pixel=%d actual=%08x expected=%08x\n",
                             count, dudx, x, actual[x + 1], expected[x]);
                     failed = 1;
                     break;
                 }
             }
             if (actual[0] != 0xa55aa55au || actual[count + 1] != 0x5aa55aa5u) {
-                fprintf(stderr, "overlay scale AVX2 store crossed its output bounds\\n");
+                fprintf(stderr, "overlay scale AVX2 store crossed its output bounds\n");
                 failed = 1;
             }
         }
@@ -282,7 +282,7 @@ benchmark_overlay_scale_h(void)
     double scalar_ms, simd_ms;
 
     if (!source) {
-        fprintf(stderr, "overlay scale benchmark skipped: allocation failed\\n");
+        fprintf(stderr, "overlay scale benchmark skipped: allocation failed\n");
         return;
     }
     for (uint32_t i = 0; i < BILINEAR_LINE_PIXELS; i++)
@@ -304,7 +304,7 @@ benchmark_overlay_scale_h(void)
     for (int it = 0; it < iterations; it++) {
         const int done = compaq_voodoo3_overlay_scale_h(dst, source, count, dudx);
         if (done != count) {
-            fprintf(stderr, "overlay scale benchmark expected full vector coverage, got %d pixels\\n", done);
+            fprintf(stderr, "overlay scale benchmark expected full vector coverage, got %d pixels\n", done);
             break;
         }
         checksum += dst[(it * 17) % count];
@@ -312,10 +312,10 @@ benchmark_overlay_scale_h(void)
     end = clock();
     simd_ms = 1000.0 * (double)(end - begin) / CLOCKS_PER_SEC;
 
-    printf("Overlay horizontal-scale benchmark (%d pixels, %d iterations): scalar %.2f ms, AVX2 %.2f ms, checksum %08x\\n",
+    printf("Overlay horizontal-scale benchmark (%d pixels, %d iterations): scalar %.2f ms, AVX2 %.2f ms, checksum %08x\n",
            count, iterations, scalar_ms, simd_ms, (uint32_t)checksum);
     if (simd_ms > 0.0)
-        printf("Overlay scale speed ratio (scalar / AVX2): %.3fx\\n", scalar_ms / simd_ms);
+        printf("Overlay scale speed ratio (scalar / AVX2): %.3fx\n", scalar_ms / simd_ms);
 
     free(source);
 }
@@ -499,7 +499,7 @@ benchmark_overlay_bilinear(void)
         const int done = compaq_voodoo3_overlay_bilinear(
             dst, line0, line1, count, dudx, y_coeff);
         if (done != count) {
-            fprintf(stderr, "overlay benchmark expected full vector coverage, got %d pixels\\n", done);
+            fprintf(stderr, "overlay benchmark expected full vector coverage, got %d pixels\n", done);
             break;
         }
         checksum += dst[(it * 17) % count];
@@ -610,7 +610,7 @@ check_generated_jit_ymm(void)
     code = (uint8_t *)VirtualAlloc(NULL, 4096, MEM_RESERVE | MEM_COMMIT,
                                    PAGE_EXECUTE_READWRITE);
     if (!code) {
-        fprintf(stderr, "VirtualAlloc failed for generated AVX2 JIT test (error=%lu)\\n",
+        fprintf(stderr, "VirtualAlloc failed for generated AVX2 JIT test (error=%lu)\n",
                 (unsigned long)GetLastError());
         return 1;
     }
@@ -662,7 +662,7 @@ check_generated_jit_ymm(void)
     jit_emit_u8(code, &position, 0xc3);                        /*RET*/
 
     if (!FlushInstructionCache(GetCurrentProcess(), code, position)) {
-        fprintf(stderr, "FlushInstructionCache failed for generated AVX2 JIT test\\n");
+        fprintf(stderr, "FlushInstructionCache failed for generated AVX2 JIT test\n");
         VirtualFree(code, 0, MEM_RELEASE);
         return 1;
     }
@@ -672,7 +672,7 @@ check_generated_jit_ymm(void)
 
     for (int i = 0; i < 8; i++) {
         if (state[i] != expected[i]) {
-            fprintf(stderr, "generated YMM JIT mismatch lane=%d actual=%016llx expected=%016llx\\n",
+            fprintf(stderr, "generated YMM JIT mismatch lane=%d actual=%016llx expected=%016llx\n",
                     i, (unsigned long long)state[i], (unsigned long long)expected[i]);
             VirtualFree(code, 0, MEM_RELEASE);
             return 1;
@@ -680,7 +680,7 @@ check_generated_jit_ymm(void)
     }
 
     VirtualFree(code, 0, MEM_RELEASE);
-    printf("Generated Win64 AVX2 JIT block passed (YMM13/14, R10 const gather, +128 disp32 save/restore).\\n");
+    printf("Generated Win64 AVX2 JIT block passed (YMM13/14, R10 const gather, +128 disp32 save/restore).\n");
     return 0;
 }
 #else
@@ -721,7 +721,7 @@ check_iter_stw(void)
         for (int lane = 0; lane < 8; lane++) {
             if (state[lane] != expected[lane]) {
                 fprintf(stderr,
-                        "3D JIT iterator mismatch trial=%d lane=%d actual=%016llx expected=%016llx\\n",
+                        "3D JIT iterator mismatch trial=%d lane=%d actual=%016llx expected=%016llx\n",
                         trial, lane, (unsigned long long)state[lane],
                         (unsigned long long)expected[lane]);
                 return 1;
@@ -737,13 +737,13 @@ check_iter_stw(void)
         packed_step[7] = UINT64_C(0x0000000000000001);
         compaq_voodoo3_iter_stw(packed_state, packed_step);
         if (packed_state[7] != UINT64_C(0x00000000ffffffff)) {
-            fprintf(stderr, "3D JIT packed pixel counter mismatch: %016llx\\n",
+            fprintf(stderr, "3D JIT packed pixel counter mismatch: %016llx\n",
                     (unsigned long long)packed_state[7]);
             return 1;
         }
         compaq_voodoo3_iter_stw(packed_state, packed_step);
         if (packed_state[7] != UINT64_C(0x0000000100000000)) {
-            fprintf(stderr, "3D JIT packed counter carry mismatch: %016llx\\n",
+            fprintf(stderr, "3D JIT packed counter carry mismatch: %016llx\n",
                     (unsigned long long)packed_state[7]);
             return 1;
         }
@@ -843,7 +843,7 @@ benchmark_iter_stw(void)
 
     checksum += state_sse[0] + state_sse[7];
     if (!compaq_voodoo3_avx2_available()) {
-        printf("3D JIT iterator benchmark: AVX2 unavailable; SSE2 reference %.2f ms\\n", sse_ms);
+        printf("3D JIT iterator benchmark: AVX2 unavailable; SSE2 reference %.2f ms\n", sse_ms);
         return;
     }
 
@@ -855,14 +855,14 @@ benchmark_iter_stw(void)
     checksum += state_avx[0] + state_avx[7];
 
     if (memcmp(state_sse, state_avx, sizeof(state_sse)) != 0) {
-        fprintf(stderr, "3D JIT SSE2/AVX2 iterator benchmark states diverged\\n");
+        fprintf(stderr, "3D JIT SSE2/AVX2 iterator benchmark states diverged\n");
         return;
     }
 
-    printf("3D JIT iterator update (%d pixels): SSE2 %.2f ms, AVX2+VZEROUPPER %.2f ms, checksum %016llx\\n",
+    printf("3D JIT iterator update (%d pixels): SSE2 %.2f ms, AVX2+VZEROUPPER %.2f ms, checksum %016llx\n",
            iterations, sse_ms, avx_ms, (unsigned long long)checksum);
     if (avx_ms > 0.0)
-        printf("3D JIT iterator speed ratio (SSE2 / AVX2): %.3fx\\n", sse_ms / avx_ms);
+        printf("3D JIT iterator speed ratio (SSE2 / AVX2): %.3fx\n", sse_ms / avx_ms);
 }
 
 static void
