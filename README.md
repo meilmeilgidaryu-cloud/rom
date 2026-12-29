@@ -34,11 +34,11 @@ A version-checked PowerShell patch applies our own kernels to the upstream Bansh
 - Runtime CPU detection selects AVX2 only when supported. Otherwise the existing SSSE3 path or scalar implementation handles the pixels.
 - The executable is **not** globally compiled with -mavx2; AVX2 instructions are isolated in target-specific functions, preserving startup compatibility with older x64 CPUs.
 
-The x64 3D pixel pipeline already has an SSE2-based JIT code generator. We deliberately leave that path and the texture/LOD/blending semantics unchanged in this first optimization pass. Replacing its generated code with AVX2 is a separate, higher-risk project: it needs pixel-level parity coverage for texture formats, perspective correction, mip selection, depth/alpha tests, dithering and blend modes before it can safely become the default.
+The x64 3D pipeline retains its original SSE2 JIT as the compatibility fallback. On AVX2-capable CPUs, the JIT uses two 256-bit YMM registers to advance the TMU S/T/W iterators and packed pixel/texel counters, replacing four separate 128-bit SSE2 iterator updates. Perspective-coordinate rounding is applied and removed with the same fixed-point increments as the SSE2 path. Runtime detection is performed once during JIT initialization; the executable is not globally compiled for AVX2. The 3D texture sampling, LOD selection, depth/alpha tests, blending and framebuffer writes still use the existing implementation and have not been replaced with a new AVX2 rasterizer.
 
 ### Correctness tests and measurement
 
-tests/voodoo_simd_test.c checks all 65,536 RGB565 values against scalar reference results, multiple alpha values, unaligned addresses and vector-tail lengths. The overlay tests compare AVX2 against the upstream scalar interpolation/scaler across multiple source steps, vertical coefficients, row widths and exact-pixel corner cases. Windows CI runs the AVX2-enabled build and a second build with AVX2 forcibly disabled, verifying that baseline fallback dispatch remains valid. The AVX2-enabled run prints scanout and overlay microbenchmarks. The benchmarks are diagnostic: no speedup is claimed until the Windows runner's measured output confirms it.
+tests/voodoo_simd_test.c checks all 65,536 RGB565 values against scalar reference results, multiple alpha values, unaligned addresses and vector-tail lengths. The overlay tests compare AVX2 against the upstream scalar interpolation/scaler across multiple source steps, vertical coefficients, row widths and exact-pixel corner cases. The 3D iterator helper is compared against scalar 64-bit wraparound over 100,000 deterministic randomized cases, including packed pixel-counter carry behavior. Windows CI runs the AVX2-enabled test build and a second build with AVX2 forcibly disabled, verifying baseline fallback dispatch. The AVX2-enabled run prints scanout, overlay and SSE2-versus-AVX2 iterator microbenchmarks. These are microbenchmarks, not a claim of whole-game speedup; the generated JIT path must still be exercised in real guest workloads.
 
 ## ROM handling
 
@@ -94,7 +94,7 @@ GitHub Actions uses the GitHub-hosted windows-2022 runner, MSYS2 UCRT64, GCC, CM
 1. Checks out the package repository and the pinned 86Box revision.
 2. Verifies the Compaq hardware profile exists.
 3. Applies the package-owned AVX2 patch.
-4. Runs AVX2 and forced-scalar parity checks, then scanout, bilinear-overlay and horizontal-scale benchmarks.
+4. Runs AVX2 and forced-scalar parity checks, including the 3D iterator parity test, then scanout, overlay and JIT-iterator microbenchmarks.
 5. Builds and uploads the Windows x64 Release package.
 
 No self-hosted runner is configured.
