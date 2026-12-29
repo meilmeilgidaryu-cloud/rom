@@ -27,7 +27,8 @@ $includeLine = '#include "voodoo_simd_avx2.h"'
 if ($source.Contains($includeLine)) {
     if (-not $source.Contains('compaq_voodoo3_rgb565_expand(dst, src, count, alpha)') -or
         -not $source.Contains('compaq_voodoo3_rgb565_lookup(p, vram_p, 64, video_16to32)') -or
-        -not $source.Contains('compaq_voodoo3_overlay_bilinear(dst, line0, line1, count, dudx, y_coeff)')) {
+        -not $source.Contains('compaq_voodoo3_overlay_bilinear(dst, line0, line1, count, dudx, y_coeff)') -or
+        -not $source.Contains('compaq_voodoo3_overlay_scale_h(dst, src, count, dudx)')) {
         throw 'A partial AVX2 patch was detected; refusing to accept the source as already patched.'
     }
     Write-Host 'Compaq AVX2 scanout patch is already applied and both call sites are present.'
@@ -127,6 +128,32 @@ $newOverlay = @'
     for (int x = 0; x < count; x += 64) {
 '@
 $source = Replace-Unique $source $oldOverlay $newOverlay 'bilinear overlay interpolation'
+
+$oldScale = @'
+banshee_overlay_scale_h(uint32_t *restrict dst, const uint32_t *restrict src, const int count, const uint32_t dudx)
+{
+    uint32_t src_x = 0;
+
+    for (int x = 0; x < count; x++) {
+'@
+$newScale = @'
+banshee_overlay_scale_h(uint32_t *restrict dst, const uint32_t *restrict src, const int count, const uint32_t dudx)
+{
+    uint32_t src_x = 0;
+    const int vector_end = compaq_voodoo3_overlay_scale_h(dst, src, count, dudx);
+
+    if (vector_end > 0) {
+        src_x = (uint32_t)vector_end * dudx;
+        for (int x = vector_end; x < count; x++) {
+            dst[x] = src[src_x >> 20];
+            src_x += dudx;
+        }
+        return;
+    }
+
+    for (int x = 0; x < count; x++) {
+'@
+$source = Replace-Unique $source $oldScale $newScale 'horizontal overlay scaler'
 
 Copy-Item -LiteralPath $headerSource -Destination $headerTarget -Force
 [System.IO.File]::WriteAllText($sourcePath, $source, [System.Text.UTF8Encoding]::new($false))
