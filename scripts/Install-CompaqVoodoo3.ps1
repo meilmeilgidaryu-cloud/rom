@@ -41,7 +41,7 @@ if ($actualHash -ne $expectedHash) {
     throw "ROM SHA-256 mismatch. This installer is pinned to the exact uploaded Compaq BIOS image. Actual: $actualHash"
 }
 
-$targetDirectory = Join-Path $86BoxDirectory "roms\video\voodoo"
+$targetDirectory = Join-Path $RomRoot "video\voodoo"
 $targetPath = Join-Path $targetDirectory "V3_3500_AGP_SD_2.15.05_Compaq.rom"
 New-Item -ItemType Directory -Path $targetDirectory -Force | Out-Null
 Copy-Item -LiteralPath $resolvedRom -Destination $targetPath -Force
