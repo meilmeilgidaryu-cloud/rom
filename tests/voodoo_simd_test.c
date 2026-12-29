@@ -571,6 +571,8 @@ check_iter_stw(void)
     return 0;
 }
 
+static volatile uint64_t iterator_benchmark_sink;
+
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((target("sse2,no-avx")))
 #endif
@@ -585,6 +587,8 @@ benchmark_iter_stw_sse2(uint64_t state[8], const uint64_t step[8], int iteration
     __m128i s1 = _mm_loadu_si128((const __m128i *)(const void *)&state[2]);
     __m128i s2 = _mm_loadu_si128((const __m128i *)(const void *)&state[4]);
     __m128i s3 = _mm_loadu_si128((const __m128i *)(const void *)&state[6]);
+    const volatile uint64_t *observed = (const volatile uint64_t *)state;
+    uint64_t checksum = 0;
     const clock_t begin = clock();
 
     for (int it = 0; it < iterations; it++) {
@@ -596,8 +600,12 @@ benchmark_iter_stw_sse2(uint64_t state[8], const uint64_t step[8], int iteration
         _mm_storeu_si128((__m128i *)(void *)&state[2], s1);
         _mm_storeu_si128((__m128i *)(void *)&state[4], s2);
         _mm_storeu_si128((__m128i *)(void *)&state[6], s3);
+        /* Model the next pixel's shader reading the updated iterator state. */
+        checksum += observed[0] ^ observed[1] ^ observed[2] ^ observed[3] ^
+                    observed[4] ^ observed[5] ^ observed[6] ^ observed[7];
     }
 
+    iterator_benchmark_sink = checksum;
     return 1000.0 * (double)(clock() - begin) / CLOCKS_PER_SEC;
 }
 
@@ -609,12 +617,15 @@ benchmark_iter_stw_avx2(uint64_t state[8], const uint64_t step[8], int iteration
 {
     const __m256i step0 = _mm256_loadu_si256((const __m256i *)(const void *)&step[0]);
     const __m256i step1 = _mm256_loadu_si256((const __m256i *)(const void *)&step[4]);
+    const volatile uint64_t *observed = (const volatile uint64_t *)state;
+    uint64_t checksum = 0;
     const clock_t begin = clock();
 
     /*
      * Model the generated JIT sequence: reload the live iterator state for
      * each pixel, apply two 256-bit additions, store both vectors, then clear
      * AVX upper state before the next pixel's legacy SSE2 shading instructions.
+     * The volatile reads model the following shading pass consuming that state.
      */
     for (int it = 0; it < iterations; it++) {
         const __m256i a0 = _mm256_loadu_si256((const __m256i *)(const void *)&state[0]);
@@ -624,8 +635,11 @@ benchmark_iter_stw_avx2(uint64_t state[8], const uint64_t step[8], int iteration
         _mm256_storeu_si256((__m256i *)(void *)&state[0], updated0);
         _mm256_storeu_si256((__m256i *)(void *)&state[4], updated1);
         _mm256_zeroupper();
+        checksum += observed[0] ^ observed[1] ^ observed[2] ^ observed[3] ^
+                    observed[4] ^ observed[5] ^ observed[6] ^ observed[7];
     }
 
+    iterator_benchmark_sink = checksum;
     return 1000.0 * (double)(clock() - begin) / CLOCKS_PER_SEC;
 }
 
