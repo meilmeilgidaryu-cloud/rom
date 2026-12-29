@@ -29,6 +29,29 @@ rgb565_reference(uint16_t c, uint32_t alpha)
 }
 
 static int
+check_fallback_dispatch(void)
+{
+    if (!compaq_voodoo3_avx2_available()) {
+        uint16_t source[8] = {0, 1, 0x1234, 0x7bef, 0xffff, 0x8001, 0x07e0, 0xf800};
+        uint32_t destination[8] = {0};
+        static uint32_t palette[PIXELS];
+
+        for (uint32_t i = 0; i < PIXELS; i++)
+            palette[i] = palette_value(i);
+
+        if (compaq_voodoo3_rgb565_lookup(destination, (const uint8_t *)source, 8, palette) != 0) {
+            fprintf(stderr, "non-AVX2 lookup dispatch did not select scalar fallback\n");
+            return 1;
+        }
+        if (compaq_voodoo3_rgb565_expand(destination, (const uint8_t *)source, 8, 0xff000000u) != 0) {
+            fprintf(stderr, "non-AVX2 expand dispatch did not select scalar fallback\n");
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int
 check_lookup(void)
 {
     uint16_t *src = (uint16_t *)malloc((PIXELS + 8) * sizeof(uint16_t));
@@ -203,7 +226,7 @@ main(void)
 {
     printf("Compaq Voodoo3 AVX2 kernels: %s\n",
            compaq_voodoo3_avx2_available() ? "AVX2 available" : "AVX2 unavailable; scalar fallback");
-    if (check_lookup() || check_expand()) {
+    if (check_fallback_dispatch() || check_lookup() || check_expand()) {
         fprintf(stderr, "SIMD parity tests FAILED\n");
         return 1;
     }
