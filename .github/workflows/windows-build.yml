@@ -121,7 +121,7 @@ jobs:
             "BIOS key: compaq_voodoo3_3500_agp",
             "ROM path: roms/video/voodoo/V3_3500_AGP_SD_2.15.05_Compaq.rom",
             "SIMD: AVX2 RGB565 scanout, bilinear overlay and horizontal scaling; scalar fallback retained",
-            "3D pixel JIT: runtime-dispatched AVX2 TMU/S/T/W and packed pixel-counter iterators; SSE2 fallback retained",
+            "3D pixel JIT: existing SSE2 path retained; standalone AVX2 iterator experiment is parity/benchmark-tested but not enabled",
             "Build: Windows x64 UCRT64 Qt 6 Release"
           ) | Set-Content (Join-Path $destination 'BUILD-INFO.txt')
 
