@@ -8,7 +8,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 function Convert-ToLf([string]$Value) {
-    return [regex]::Replace($Value, "\r\n", "\n")
+    return $Value.Replace(([char]13).ToString() + ([char]10).ToString(), ([char]10).ToString())
 }
 
 function Replace-Unique([string]$Text, [string]$Old, [string]$New, [string]$Name) {
