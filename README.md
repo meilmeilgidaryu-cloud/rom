@@ -1,58 +1,78 @@
 # Compaq 3dfx Voodoo3 3500 AGP for 86Box (Windows)
 
-This repository packages a Windows build and installation workflow for the **Compaq Voodoo3 3500 AGP** variant using the user-supplied `V3_3500_AGP_SD_2.15.05_Compaq.rom`.
+This repository produces a Windows x64 86Box package for the **Compaq Voodoo3 3500 AGP** profile and applies a separately maintained AVX2 scanout optimization layer. The user's V3_3500_AGP_SD_2.15.05_Compaq.rom remains external and is verified by the installer.
 
-## Hardware and emulator implementation
+## Hardware profile
 
-The current upstream 86Box source already contains a native device variant:
+The compatibility baseline contains the native device profile:
 
-- UI device: `3dfx Voodoo3 3500 AGP`
-- Variant: `Compaq Voodoo3 3500 TV`
-- Internal BIOS key: `compaq_voodoo3_3500_agp`
-- ROM path expected by 86Box: `roms/video/voodoo/V3_3500_AGP_SD_2.15.05_Compaq.rom`
-- PCI subsystem identity programmed by the emulator: vendor `121A`, device `124F` (`SUBSYS_124F121A`)
+- UI device: 3dfx Voodoo3 3500 AGP
+- Variant: Compaq Voodoo3 3500 TV
+- Internal BIOS key: compaq_voodoo3_3500_agp
+- ROM path: roms/video/voodoo/V3_3500_AGP_SD_2.15.05_Compaq.rom
+- PCI subsystem identity: vendor 121A, device 124F (SUBSYS_124F121A)
+- Framebuffer profile: 16 MiB SDRAM Voodoo3 3500-class device
 
-This is not a software renderer or a generic VGA substitute. It uses 86Box's existing Voodoo3/Banshee hardware model, including its 2D/3D engine, PCI/AGP integration, framebuffer and texture memory, FIFO, and rendering worker threads.
+The Compaq profile represents the no-tuner board variant. The package retains the established PCI/AGP, register, FIFO, VGA compatibility and 3D hardware behavior as the compatibility baseline; it does not replace those guest-visible hardware semantics with a generic VGA card.
 
-The Compaq profile is distinct from the tuner-equipped retail 3500 variants; it represents the Compaq no-tuner board profile while retaining the Voodoo3 3500 AGP graphics engine. Upstream implementation: [86Box/86Box](https://github.com/86Box/86Box), file `src/video/vid_voodoo_banshee.c`.
+## Package-owned improvements
+
+This repository does not blindly follow a moving upstream branch. It pins 86Box to the immutable revision:
+
+1489f06a74c58a7e3d15dde90370349bb117bd15
+
+A version-checked PowerShell patch applies our own kernels to the upstream Banshee scanout source. The patch aborts if its source anchors are missing or ambiguous rather than silently patching a different implementation.
+
+### AVX2 scanout paths
+
+- RGB565 to 32-bit palette conversion uses eight-pixel AVX2 gathers.
+- RGB565 direct channel expansion uses eight-pixel AVX2 integer operations.
+- Unaligned source/destination pointers and non-multiple-of-eight tails are supported.
+- Runtime CPU detection selects AVX2 only when supported. Otherwise the existing SSSE3 path or scalar implementation handles the pixels.
+- The executable is **not** globally compiled with -mavx2; AVX2 instructions are isolated in target-specific functions, preserving startup compatibility with older x64 CPUs.
+
+The x64 3D pixel pipeline already has an SSE2-based JIT code generator. We deliberately leave that path and the texture/LOD/blending semantics unchanged in this first optimization pass. Replacing its generated code with AVX2 is a separate, higher-risk project: it needs pixel-level parity coverage for texture formats, perspective correction, mip selection, depth/alpha tests, dithering and blend modes before it can safely become the default.
+
+### Correctness tests and measurement
+
+tests/voodoo_simd_test.c checks all 65,536 RGB565 values against scalar reference results, multiple alpha values, unaligned addresses and vector-tail lengths. The Windows workflow compiles the test with baseline x64 flags, runs the parity tests, and prints a scanout lookup microbenchmark. The benchmark is diagnostic: no speedup is claimed until the Windows runner's measured output confirms it.
 
 ## ROM handling
 
-The ROM is intentionally **not committed** to this public repository. It is copyrighted firmware; keep and use your own lawful copy.
+The ROM is intentionally **not committed** to this public repository. Keep and use your own lawful copy.
 
 The supplied image was inspected as follows:
 
 - File size: 65,536 bytes (64 KiB)
-- SHA-256: `d5568e3f22c7c08ed817a46f70ee6bb255ea9d6f9948505592f06243b36e9cdb`
-- First option-ROM signature: `55 AA`
+- SHA-256: d5568e3f22c7c08ed817a46f70ee6bb255ea9d6f9948505592f06243b36e9cdb
+- First option-ROM signature: 55 AA
 - First image length from its header: 40,960 bytes
 - Checksum over that first image: zero modulo 256
 
+The installer verifies the complete file hash, file size, option-ROM header and first-image checksum before copying the file to the ROM search path.
+
 ## Windows installation
 
-1. Build or download the Windows x64 86Box package (the workflow in this repository builds the current upstream source).
-2. Keep the ROM file at a known location on your Windows PC.
-3. Run PowerShell:
+1. Build or download the Windows x64 package from the GitHub Actions artifact.
+2. Keep your ROM file at a known location.
+3. Run PowerShell from the extracted package or repository:
 
-   ```powershell
+   powershell
    Set-ExecutionPolicy -Scope Process Bypass
    .\scripts\Install-CompaqVoodoo3.ps1 -RomPath "C:\Path\V3_3500_AGP_SD_2.15.05_Compaq.rom" -RomRoot "$env:LOCALAPPDATA\86Box\roms"
-   ```
 
-   The script verifies the exact ROM hash and option-ROM header before installing it into `%LOCALAPPDATA%\86Box\roms\video\voodoo\`. You can instead pass the VM-specific `roms` directory or the `roms` directory beside `86Box.exe` if that is the search root your machine uses.
+   The script installs the image into %LOCALAPPDATA%\86Box\roms\video\voodoo\. You can instead pass the VM-specific roms directory or the roms directory beside 86Box.exe if that is the search root used by your installation.
 
 4. In 86Box, open **Settings → Video**:
    - Select **3dfx Voodoo3 3500 AGP**.
    - Open **Configure**.
    - Set **Variant** to **Compaq Voodoo3 3500 TV**.
    - Enable **Dynamic Recompiler**.
-   - Set **Render threads** according to the host CPU (the recommendation is documented below).
+   - Set **Render threads** based on the host CPU.
 
 ## Performance profile
 
-The card model is a 16 MiB SDRAM Voodoo3 3500-class device. The emulator's render-thread option divides rendering work across host threads; it does not make guest CPU execution multi-core.
-
-Recommended starting points from the 86Box display documentation:
+The render-thread option distributes rendering work; it does not make guest CPU execution multi-core. Start with the following values, then measure frame pacing and CPU use in the actual guest workload:
 
 | Host logical cores | Voodoo render threads |
 |---:|---:|
@@ -61,18 +81,26 @@ Recommended starting points from the 86Box display documentation:
 | 6–8 | 4 |
 | 10+ | 4 |
 
-Use the dynamic recompiler. Bilinear filtering and dithering are image-quality choices; disable them only if you explicitly prefer speed over the original output characteristics.
+Keep bilinear filtering and dithering enabled when image fidelity matters. Disable them only as an explicit speed-versus-image-quality choice.
 
-## Windows build
+## Windows build and CI
 
-GitHub Actions builds the upstream 86Box source on the GitHub-hosted `windows-2022` runner using MSYS2 UCRT64, CMake, Ninja, and the Qt 6 GUI. The resulting package is uploaded as a workflow artifact. The workflow does not use a self-hosted runner.
+GitHub Actions uses the GitHub-hosted windows-2022 runner, MSYS2 UCRT64, GCC, CMake, Ninja and Qt 6. The workflow:
+
+1. Checks out the package repository and the pinned 86Box revision.
+2. Verifies the Compaq hardware profile exists.
+3. Applies the package-owned AVX2 patch.
+4. Runs the SIMD parity tests and benchmark.
+5. Builds and uploads the Windows x64 Release package.
+
+No self-hosted runner is configured.
 
 ## Validation status
 
-- ROM identity, size, SHA-256, header-declared image length, and first-image checksum: inspected.
-- Upstream Compaq variant registration and PCI subsystem ID: inspected.
-- Windows build: performed by GitHub Actions; see the workflow run and its artifact.
-- Guest POST, Windows driver installation, Glide/Direct3D tests, TV-out, and long-duration rendering: must be verified in a running 86Box build with the required guest OS and drivers. No successful runtime test is claimed until those tests have actually run.
+- ROM identity, size, SHA-256, option-ROM signature, declared image length and first-image checksum: inspected.
+- Compaq device registration and PCI subsystem identity: inspected in the pinned upstream source.
+- AVX2 implementation and exhaustive RGB565 reference tests: added to the package branch; Windows CI result is authoritative.
+- Full Windows package build, guest POST, Windows guest-driver installation, Glide/Direct3D, TV-out, compatibility and long-duration stability: still require successful CI and runtime testing. No guest runtime success is claimed before those tests have actually run.
 
 ## References
 
