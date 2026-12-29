@@ -85,7 +85,7 @@ jobs:
         shell: pwsh
         run: .\patches\Apply-VoodooAvx2.ps1 -UpstreamRoot (Join-Path $PWD 'upstream')
 
-      - name: Verify AVX2 scanout, overlay and generated 3D JIT code
+      - name: Verify AVX2 scanout, CLUT/SSSE3 parity, overlay and generated 3D JIT code
         run: |
           mkdir -p .simd-test
           gcc -O3 -std=c11 -Wall -Wextra -Werror -I patches tests/voodoo_simd_test.c -o .simd-test/voodoo_simd_test.exe
