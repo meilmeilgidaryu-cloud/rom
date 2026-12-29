@@ -90,6 +90,8 @@ jobs:
           mkdir -p .simd-test
           gcc -O3 -std=c11 -Wall -Wextra -Werror -I patches tests/voodoo_simd_test.c -o .simd-test/voodoo_simd_test.exe
           ./.simd-test/voodoo_simd_test.exe
+          gcc -O3 -std=c11 -Wall -Wextra -Werror -DCOMPAQ_VOODOO3_DISABLE_AVX2 -I patches tests/voodoo_simd_test.c -o .simd-test/voodoo_simd_fallback_test.exe
+          ./.simd-test/voodoo_simd_fallback_test.exe
           rm -rf .simd-test
 
       - name: Configure optimized Release build
